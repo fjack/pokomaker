@@ -1,0 +1,1953 @@
+import React, { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Lens } from './Lens'
+import {
+  Camera,
+  Printer,
+  Box,
+  Boxes,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Check,
+  ClipboardList,
+  Copy,
+  Download,
+  FilePlus2,
+  FolderOpen,
+  Footprints,
+  Grid2X2,
+  Grid3X3,
+  Heart,
+  ImagePlus,
+  Layers3,
+  MapPin,
+  Maximize2,
+  Minus,
+  Moon,
+  MousePointer2,
+  Move,
+  PackageOpen,
+  Paintbrush,
+  PanelLeftOpen,
+  Plus,
+  QrCode,
+  Redo2,
+  RotateCw,
+  Ruler,
+  Search,
+  SquareDashed,
+  Sun,
+  Sunset,
+  Undo2,
+  Upload,
+  X,
+  Scan,
+  Mountain,
+  CheckCircle2,
+  FlipHorizontal2,
+  Eraser,
+  Navigation,
+  ArrowLeft,
+  LayoutTemplate,
+} from 'lucide-react'
+import QR from 'qrcode'
+import { catalog, list, cats, size, paints } from './catalog'
+import { preview } from './art'
+import { Viewport, drawMap, type Mode, type Hit } from './scene'
+import {
+  get,
+  inBounds,
+  overlap,
+  pos,
+  nameOf,
+  maps,
+  names,
+  space,
+  create,
+  uid,
+  visible,
+  switchBaseline,
+  stamp,
+  templates,
+  transform,
+  type Project,
+  type Space,
+  type Stage,
+  type Block,
+  type Pt,
+  type Zone,
+} from './world'
+import { book, save, delta, type Guide } from './book'
+import { Handbook, Mobile, PrintHandbook } from './Guide'
+import { checkProject, load, local, persist } from './store'
+import './style.css'
+
+const tools = [
+  ['选择', MousePointer2],
+  ['放置', Box],
+  ['涂刷', Paintbrush],
+  ['擦除', Eraser],
+  ['框选', SquareDashed],
+  ['地形', Mountain],
+  ['测距', Ruler],
+  ['蓝图', LayoutTemplate],
+] as const
+const modes = [
+  ['俯视图', Grid2X2],
+  ['3D 建造', Box],
+  ['漫游', Footprints],
+] as const
+type Tool = (typeof tools)[number][0]
+type Dialog = '' | '地图' | '方案' | '校准' | '蓝图' | '施工手册' | '分享' | '帮助' | '保存蓝图'
+const tips: Record<Tool, string> = {
+  选择: '点选物件或地块',
+  放置: '单击放置 · R 旋转',
+  涂刷: '拖动连续铺设',
+  擦除: '单击移除物件或恢复地面',
+  框选: '拖动框选区域',
+  地形: '单击改造地形',
+  测距: '依次点击起点和终点',
+  蓝图: '单击放置蓝图',
+}
+function Icon({
+  title,
+  children,
+  active,
+  click,
+  disabled,
+}: {
+  title: string
+  children: React.ReactNode
+  active?: boolean
+  click: () => void
+  disabled?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      className={'icon ' + (active ? 'active' : '')}
+      onClick={click}
+      disabled={disabled}
+    >
+      {children}
+    </button>
+  )
+}
+function Thumb({ id }: { id: number }) {
+  const el = useRef<HTMLImageElement>(null)
+  useEffect(() => {
+    const o = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting && el.current) {
+        el.current.src = preview(id)!
+        o.disconnect()
+      }
+    })
+    if (el.current) o.observe(el.current)
+    return () => o.disconnect()
+  }, [id])
+  return <img ref={el} draggable={false} alt="" />
+}
+const mapLink = (i: number) =>
+  i === 6
+    ? 'https://gamewith.jp/pocoapokemon/545334'
+    : 'https://www.serebii.net/pokemonpokopia/locations/' + maps[i].slug + '.shtml'
+function TileMap({ map }: { map: number }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    drawMap(
+      ref.current!,
+      {
+        s: create(map).spaces.world,
+        map,
+        mode: '俯视图',
+        blank: false,
+        stage: '初始',
+        grid: false,
+        roof: true,
+        cut: 128,
+        day: 0,
+      },
+      true,
+    )
+  }, [map])
+  return <canvas ref={ref} />
+}
+function App({ initial }: { initial: Project[] }) {
+  const [all, setAll] = useState(initial),
+    [p, setP] = useState(
+      () => initial.find((p) => p.key === localStorage.lastProject) || initial[0] || create(0, true),
+    )
+  const [room, setRoom] = useState('world'),
+    inside = room !== 'world' && !!p.spaces[room],
+    s = p.spaces[room] || p.spaces.world,
+    map = inside ? -1 : p.map
+  const [stage, setStage] = useState<Stage>('规划'),
+    [mode, setMode] = useState<Mode>('3D 建造'),
+    [tool, setTool] = useState<Tool>('选择'),
+    [id, setID] = useState(1002),
+    [cat, setCat] = useState('全部')
+  const [grid, setGrid] = useState(true),
+    [cut, setCut] = useState(128),
+    [roof, setRoof] = useState(true),
+    [day, setDay] = useState(0),
+    [rotation, setRotation] = useState(0),
+    [mirror, setMirror] = useState(false),
+    [tint, setTint] = useState('')
+  const [drawer, setDrawer] = useState<Dialog>(''),
+    [panel, setPanel] = useState(true),
+    [menu, setMenu] = useState(''),
+    [q, setQ] = useState(''),
+    [fav, setFav] = useState<number[]>(() => JSON.parse(localStorage.fav || '[]')),
+    [onlyFav, setOnlyFav] = useState(false)
+  const [message, setMessage] = useState(''),
+    [selected, setSelected] = useState<Hit>(),
+    [outline, setOutline] = useState<Zone>(),
+    [region, setRegion] = useState<{ items: Block[]; w: number; d: number; move?: boolean }>(),
+    [start, setStart] = useState<Pt>(),
+    [blue, setBlue] = useState(0)
+  const [terrain, setTerrain] = useState('抬高'),
+    [radius, setRadius] = useState(1),
+    [level, setLevel] = useState(0),
+    [snap, setSnap] = useState(true),
+    [zoneName, setZoneName] = useState('住宅区')
+  const [saved, setSaved] = useState('保存中'),
+    [sharing, setSharing] = useState(''),
+    [qr, setQR] = useState(''),
+    [mark, setMark] = useState<Pt[]>([]),
+    [real, setReal] = useState(16),
+    [calibrating, setCalibrating] = useState(false)
+  const canvas = useRef<HTMLCanvasElement>(null),
+    top = useRef<HTMLCanvasElement>(null),
+    mini = useRef<HTMLCanvasElement>(null),
+    engine = useRef<Viewport>(null),
+    file = useRef<HTMLInputElement>(null),
+    pic = useRef<HTMLInputElement>(null),
+    miniPin = useRef<HTMLDivElement>(null),
+    coords = useRef<HTMLDivElement>(null)
+  const undo = useRef<Project[]>([]),
+    redo = useRef<Project[]>([]),
+    lastKey = useRef(''),
+    state = useRef(p),
+    timeout = useRef(0),
+    rev = useRef(0),
+    remote = useRef(false)
+  const item = catalog[id],
+    tmp = templates[blue]
+  const guide: Guide = useMemo(
+    () => ({ ...book(p), name: p.name, map: names[p.map], key: p.key, stock: p.stock, done: p.done }),
+    [p],
+  )
+  function note(msg: string) {
+    setMessage(msg)
+    clearTimeout(timeout.current)
+    timeout.current = window.setTimeout(() => setMessage(''), 3300)
+  }
+  function update(next: Project) {
+    state.current = next
+    setP(next)
+  }
+  function edit(fn: (a: Space, n: Project) => void, record = true) {
+    const prev = state.current,
+      n = structuredClone(prev),
+      a = n.spaces[room] || n.spaces.world
+    fn(a, n)
+    if (record) {
+      undo.current = [...undo.current.slice(-39), prev]
+      redo.current = []
+    }
+    update(n)
+  }
+  function clear() {
+    setSelected(undefined)
+    setOutline(undefined)
+    setStart(undefined)
+    setRegion(undefined)
+    engine.current?.cursor()
+  }
+  function choose(t: Tool) {
+    clear()
+    setMenu('')
+    setMirror(false)
+    setTool(t)
+    if (t === '蓝图') setDrawer('蓝图')
+    if (t === '框选' || t === '测距') setMode('俯视图')
+    if (stage === '初始' && t !== '选择' && t !== '测距') setStage('规划')
+    if (t === '地形' && terrain.startsWith('实测') && !base) setTerrain('抬高')
+  }
+  function dialog(d: Dialog) {
+    setDrawer(d)
+    setMenu('')
+  }
+  function travel(back = true) {
+    const [a, b] = back ? [undo, redo] : [redo, undo]
+    const prev = a.current.pop()
+    if (prev) {
+      b.current.push(state.current)
+      update({ ...prev, stock: p.stock, done: p.done, name: p.name })
+      if (!prev.spaces[room]) setRoom('world')
+      clear()
+    }
+  }
+  function openProject(next: Project) {
+    setAll((a) =>
+      [...a.filter((o) => o.key !== p.key && o.key !== next.key), p, next].filter(
+        (v, i, a) => a.findLastIndex((t) => t.key === v.key) === i,
+      ),
+    )
+    if (sharing) stopSharing()
+    setRoom('world')
+    undo.current = []
+    redo.current = []
+    update(next)
+    setStage('规划')
+    setCut(128)
+    setDay(0)
+    setRoof(true)
+    dialog('')
+    choose('选择')
+    setMode(next.demo ? '3D 建造' : '俯视图')
+    if (!next.demo) requestAnimationFrame(() => engine.current?.reset(undefined, true))
+  }
+  function switchMap(i: number) {
+    openProject(i === p.map ? p : all.find((x) => x.map === i && !x.blank) || create(i))
+  }
+  function view(m: Mode) {
+    if (!engine.current?.renderer && m !== '俯视图') return note('浏览器未提供 WebGL 2，请开启硬件加速后重试')
+    setMode(m)
+    clear()
+    setMenu('')
+    if (m === '漫游') {
+      setTool('选择')
+      setCut(128)
+    }
+  }
+  function goRoom(k: string) {
+    setRoom(k)
+    setStage('规划')
+    setMode('3D 建造')
+    setCut(128)
+    choose('选择')
+    setQ('')
+    setOnlyFav(false)
+    setCat(k === 'world' ? '全部' : '家具')
+  }
+  useLayoutEffect(() => {
+    const e = (engine.current = new Viewport(canvas.current!, top.current!))
+    const observer = new ResizeObserver(() => e.resize())
+    observer.observe(canvas.current!)
+    if (!e.renderer) {
+      setMode('俯视图')
+      note('当前浏览器未提供 WebGL 2，已启用平面编辑')
+    }
+    return () => {
+      e.dispose()
+      observer.disconnect()
+    }
+  }, [])
+  useLayoutEffect(() => {
+    const e = engine.current!,
+      key = p.key + room
+    e.onChange = () => {
+      const x = Math.floor(e.target.x),
+        z = Math.floor(e.target.z)
+      if (miniPin.current) {
+        miniPin.current.style.left = (x / s.width) * 100 + '%'
+        miniPin.current.style.top = (z / s.depth) * 100 + '%'
+        miniPin.current.style.transform =
+          'translate(-50%,-50%) rotate(' + (e.isFlat ? 0 : -(e.walking ? e.yaw : e.angle)) + 'rad)'
+      }
+      if (coords.current) coords.current.textContent = 'X ' + x + '　Z ' + z + '　Y ' + e.cell(x, z).h
+    }
+    e.set({ s, map, blank: !!p.blank, stage, mode, grid, cut, roof, day }, key !== lastKey.current)
+    lastKey.current = key
+    if (mini.current) drawMap(mini.current, e.params, true)
+  }, [p.key, room, s, stage, mode, grid, cut, roof, day])
+  useEffect(() => {
+    localStorage.lastProject = p.key
+    let alive = true
+    setSaved('保存中')
+    persist(p)
+      .then(() => {
+        if (alive) setSaved('已保存')
+      })
+      .catch(() => {
+        if (alive) setSaved('请导出备份')
+      })
+    return () => {
+      alive = false
+    }
+  }, [p])
+  useEffect(() => {
+    localStorage.fav = JSON.stringify(fav)
+  }, [fav])
+  useEffect(() => {
+    if (sharing) QR.toDataURL(sharing, { width: 256, margin: 2, color: { dark: '#16483d' } }).then(setQR)
+  }, [sharing])
+  useEffect(() => {
+    if (!sharing) return
+    if (remote.current) {
+      remote.current = false
+      return
+    }
+    const t = setTimeout(
+      () =>
+        local('push', { ...guide, _revision: rev.current })
+          .then((r) => {
+            rev.current = r.revision
+            if (r.done && r.key === p.key && JSON.stringify(r.done) !== JSON.stringify(state.current.done)) {
+              remote.current = true
+              update({ ...state.current, done: r.done })
+            }
+          })
+          .catch(() => note('同步失败')),
+      300,
+    )
+    return () => clearTimeout(t)
+  }, [guide, sharing])
+  useEffect(() => {
+    if (!sharing) return
+    const t = setInterval(async () => {
+      try {
+        const r = await local('state')
+        if (r.url !== sharing) return setSharing('')
+        if (r.revision > rev.current && r.key === state.current.key) {
+          rev.current = r.revision
+          remote.current = true
+          update({ ...state.current, done: r.done })
+        }
+      } catch {
+        note('本地分享已断开')
+      }
+    }, 1800)
+    return () => clearInterval(t)
+  }, [sharing])
+  useEffect(() => {
+    local('state')
+      .then((r) => {
+        if (r.key === p.key && r.url) {
+          rev.current = r.revision
+          update({ ...state.current, done: r.done })
+          setSharing(r.url)
+        }
+      })
+      .catch(() => {})
+  }, [])
+  async function startSharing() {
+    try {
+      const r = await local('start', guide)
+      rev.current = r.revision
+      setSharing(r.url)
+    } catch (e) {
+      note(String(e))
+    }
+  }
+  async function stopSharing() {
+    try {
+      await local('stop', {})
+      setSharing('')
+      setQR('')
+    } catch {
+      note('无法联系本地服务，请检查服务状态')
+    }
+  }
+  const base = stage === '现状'
+  const cell = (x: number, z: number) => get(s, map, x, z, stage, p.blank)
+  function changeLayer(fn: (l: Space['plan']) => void) {
+    edit((a) => (base ? switchBaseline(a, fn) : fn(a.plan)))
+  }
+  function planItem(h: Hit): Block {
+    return { x: h.x, z: h.z, y: snap ? h.y : level, id, r: rotation, ...(tint ? { tint } : {}) }
+  }
+  function valid(b: Block, skip?: Block[]) {
+    const [w, , d] = size(b.id, b.r)
+    if (!inBounds(s, b.x, b.z) || !inBounds(s, b.x + w - 1, b.z + d - 1)) return '超出地图边界'
+    if (b.y > 127 || b.y < -127) return '超出规划高度'
+    if (catalog[b.id].cat === '壁纸' && !inside) return '壁纸请放在套组的独立室内'
+    if (catalog[b.id].kit && inside) return '套组只能放在室外'
+    if (!base && cell(b.x, b.z).id === -11) return '参考边缘，请先校准现状'
+    if (visible(s, stage).some((v) => !skip?.includes(v) && overlap(b, v)))
+      return '这里已被占用，试试其他位置或高度'
+    return ''
+  }
+  function areaEnd(a: Pt, b: Pt) {
+    return {
+      x: Math.min(a.x, b.x),
+      z: Math.min(a.z, b.z),
+      w: Math.abs(a.x - b.x) + 1,
+      d: Math.abs(a.z - b.z) + 1,
+      name: '',
+    }
+  }
+  function click(h: Hit, erase = false) {
+    const { x, z, b } = h,
+      e = engine.current!
+    if (calibrating) {
+      setMark((old) => (old.length === 1 ? [...old, h] : [h]))
+      if (mark.length === 1) {
+        setCalibrating(false)
+        dialog('校准')
+      }
+      return
+    }
+    if (!erase && tool === '选择') {
+      setSelected(h)
+      setMenu('')
+      return
+    }
+    if (tool === '测距') {
+      if (start) {
+        const a = areaEnd(start, h)
+        setOutline({ ...a, name: '测距' })
+        setStart(undefined)
+      } else {
+        setOutline(undefined)
+        setStart(h)
+      }
+      return
+    }
+    if (stage === '初始') return note('初始地形只读，请切换到规划')
+    if (erase || tool === '擦除') {
+      if (
+        b?.uid &&
+        Object.keys(p.spaces).some((k) => k.startsWith(b.uid! + ':')) &&
+        !confirm('移除此套组也会移除关联的室内方案，可以撤销。')
+      )
+        return
+      if (b?.uid) {
+        edit((a, n) => {
+          a.plan.items = a.plan.items.filter((v) => v.uid !== b.uid)
+          if (base) a.base.items = a.base.items.filter((v) => v.uid !== b.uid)
+          for (const k of Object.keys(n.spaces)) if (k.startsWith(b.uid! + ':')) delete n.spaces[k]
+        })
+      } else
+        changeLayer((l) => {
+          if (b) l.items.splice(visible(s, stage).indexOf(b), 1)
+          else delete l.ground[pos(x, z)]
+        })
+      return
+    }
+    if (tool === '蓝图') {
+      const w = rotation % 2 ? tmp.d : tmp.w,
+        d = rotation % 2 ? tmp.w : tmp.d
+      if (!inBounds(s, x + w - 1, z + d - 1)) return note('地块太小，向地图中心移动')
+      for (let i = x; i < x + w; i++)
+        for (let j = z; j < z + d; j++)
+          if (cell(i, j).id === -11) return note('蓝图触及参考边界，请换一块空地或先实测校准')
+      if (
+        s.plan.items.some((o) => {
+          const [a, , c] = size(o.id, o.r)
+          return o.x < x + w && o.x + a > x && o.z < z + d && o.z + c > z
+        })
+      )
+        return note('蓝图区域已有物件，请换一块空地')
+      edit((a) => stamp(a, blue, x, z, rotation, mirror, cell(x, z).h))
+      choose('选择')
+      setMode('3D 建造')
+      requestAnimationFrame(() => e.reset({ x: x + Math.floor(w / 2), z: z + Math.floor(d / 2) }))
+      note('已放置 ' + tmp.name)
+      return
+    }
+    if (tool === '地形') {
+      if (terrain.startsWith('实测') && !base) return note('请切换到当前现状录入实测值')
+      const r = (radius - 1) / 2
+      changeLayer((l) => {
+        for (let j = z - r; j <= z + r; j++)
+          for (let i = x - r; i <= x + r; i++) {
+            if (!inBounds(s, i, j) || (!base && cell(i, j).id === -11)) continue
+            const old = cell(i, j),
+              ground = old.id > 0 ? old.id : 1002
+            const y =
+              terrain === '抬高'
+                ? old.h + 1
+                : terrain === '挖低'
+                  ? old.h - 1
+                  : terrain === '平整' || terrain.startsWith('实测')
+                    ? level
+                    : old.h
+            l.ground[pos(i, j)] = {
+              id: terrain.endsWith('水面') ? 0 : terrain === '铺面' || terrain === '实测' ? id : ground,
+              h: Math.max(-127, Math.min(127, y)),
+              check: base && terrain.startsWith('实测'),
+            }
+          }
+      })
+      return
+    }
+    if (region) {
+      const { items, w, d, move } = region
+      const lowest = Math.min(...items.map((v) => v.y))
+      const result = transform(items, w, d, rotation, mirror).map((v) => ({
+        ...v,
+        x: x + v.x,
+        z: z + v.z,
+        y: v.y - lowest + (snap ? h.y : level),
+      }))
+      const removed =
+        move && outline
+          ? visible(s, stage).filter((v) =>
+              items.some(
+                (b) => b.x + outline.x === v.x && b.z + outline.z === v.z && v.y === b.y && v.id === b.id,
+              ),
+            )
+          : []
+      const reason = result.map((v) => valid(v, removed)).find(Boolean)
+      if (reason) return note(reason)
+      const old = visible(s, stage)
+      changeLayer((l) => {
+        l.items = l.items.filter((_, i) => !removed.includes(old[i]))
+        l.items.push(...result)
+      })
+      choose('选择')
+      return
+    }
+    const block = planItem(h),
+      reason = valid(block)
+    if (reason) return note(reason)
+    if (item.rooms) block.uid = uid()
+    changeLayer((l) => l.items.push(block))
+  }
+  function within(b: Block, q: Zone) {
+    const [w, , d] = size(b.id, b.r)
+    return b.x >= q.x && b.z >= q.z && b.x + w <= q.x + q.w && b.z + d <= q.z + q.d
+  }
+  function duplicate(move = false, single?: Block) {
+    const shape = single
+      ? {
+          x: single.x,
+          z: single.z,
+          w: size(single.id, single.r)[0],
+          d: size(single.id, single.r)[2],
+          name: '',
+        }
+      : outline!
+    const group = single
+      ? [single]
+      : visible(s, stage).filter(
+          (b) => within(b, shape) && b.y <= cut && (roof || !['roof', 'ridge'].includes(catalog[b.id].kind)),
+        )
+    if (!group.length) return note('请先框选物件')
+    if (group.some((v) => v.uid) && !move) return note('带独立室内的套组请通过材料库另建')
+    setOutline(move ? shape : undefined)
+    setRegion({
+      items: group.map((v) => ({ ...v, x: v.x - shape.x, z: v.z - shape.z })),
+      w: shape.w,
+      d: shape.d,
+      move,
+    })
+    setRotation(0)
+    setMirror(false)
+    setTool('放置')
+    setSelected(undefined)
+  }
+  const drag = useRef<{
+    x: number
+    y: number
+    from?: Hit
+    last?: Hit
+    dx: number
+    dy: number
+    moved: boolean
+    pan: boolean
+    brush: Hit[]
+  } | null>(null)
+  const frame = useRef(0)
+  function locate(e: React.PointerEvent) {
+    const r = canvas.current!.getBoundingClientRect()
+    return engine.current!.pick(e.clientX - r.left, e.clientY - r.top)
+  }
+  function down(e: React.PointerEvent<HTMLDivElement>) {
+    if (menu) setMenu('')
+    if ((e.target as HTMLElement).tagName !== 'CANVAS') return
+    cancelAnimationFrame(frame.current)
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const from = locate(e)
+    drag.current = {
+      x: e.clientX,
+      y: e.clientY,
+      from,
+      last: from,
+      dx: e.clientX,
+      dy: e.clientY,
+      moved: false,
+      pan: e.button !== 0 || e.shiftKey,
+      brush: from ? [from] : [],
+    }
+  }
+  function move(e: React.PointerEvent) {
+    const v = engine.current!,
+      a = drag.current
+    if (a) {
+      const dx = e.clientX - a.dx,
+        dy = e.clientY - a.dy
+      if (Math.hypot(e.clientX - a.x, e.clientY - a.y) > 3) a.moved = true
+      if (!a.moved) return
+      a.dx = e.clientX
+      a.dy = e.clientY
+      if (!a.pan && a.from && (tool === '框选' || tool === '涂刷')) {
+        const h = locate(e)
+        if (!h) return
+        a.last = h
+        const rect = areaEnd(a.from, h)
+        if (tool === '涂刷') {
+          const before = a.brush.at(-1)!,
+            steps = Math.max(Math.abs(before.x - h.x), Math.abs(before.z - h.z))
+          for (let i = 1; i <= steps; i++)
+            a.brush.push({
+              ...h,
+              x: Math.round(before.x + ((h.x - before.x) * i) / steps),
+              z: Math.round(before.z + ((h.z - before.z) * i) / steps),
+            })
+        }
+        v.cursor({ ...rect, y: h.y }, rect.w, rect.d)
+        return
+      }
+      v.move(dx, dy, a.pan)
+      return
+    }
+    if (mode === '漫游' || (e.target as HTMLElement).tagName !== 'CANVAS') return
+    cancelAnimationFrame(frame.current)
+    frame.current = requestAnimationFrame(() => {
+      const h = locate(e)
+      if (!h) return v.cursor()
+      if (coords.current) coords.current.textContent = 'X ' + h.x + '　Z ' + h.z + '　Y ' + h.y
+      if (tool === '地形') {
+        const r = (radius - 1) / 2
+        v.cursor({ ...h, x: h.x - r, z: h.z - r }, radius, radius)
+      } else if (tool === '蓝图' || region) {
+        const { w, d } = region || tmp
+        v.cursor(h, rotation % 2 ? d : w, rotation % 2 ? w : d)
+      } else if (tool === '放置' || tool === '涂刷') {
+        const [w, a, d] = size(id, rotation)
+        v.cursor({ ...h, y: snap ? h.y : level }, w, d, a, !!valid(planItem(h)))
+      } else if (tool === '擦除' || tool === '测距') v.cursor(h)
+    })
+  }
+  function up() {
+    const a = drag.current
+    drag.current = null
+    if (!a || mode === '漫游' || !a.from || a.pan) return
+    if (tool === '框选' && a.last) {
+      const rect = areaEnd(a.from, a.last)
+      setOutline(rect)
+      engine.current!.cursor({ ...rect, y: 0 }, rect.w, rect.d)
+      return
+    }
+    if (tool === '涂刷' && stage !== '初始') {
+      const group: Block[] = []
+      for (const h of a.brush) {
+        const b = planItem(h)
+        if (!valid(b) && !group.some((v) => overlap(b, v))) group.push(b)
+      }
+      if (!group.length || item.kit) return note('请选择空地和普通建材涂刷')
+      changeLayer((l) => l.items.push(...group))
+      return
+    }
+    if (!a.moved) click(a.from)
+  }
+  useEffect(() => {
+    const e = engine.current!
+    const key = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement).matches('input,textarea,select')) return
+      const k = event.key.toLowerCase()
+      if (k === 'escape') {
+        if (drawer) dialog('')
+        else if (mode === '漫游') view('3D 建造')
+        else {
+          setCalibrating(false)
+          choose('选择')
+        }
+        return
+      }
+      if (drawer) return
+      if ((event.metaKey || event.ctrlKey) && k === 'z') {
+        event.preventDefault()
+        travel(!event.shiftKey)
+        return
+      }
+      if (mode === '漫游') {
+        e.keys.add(k)
+        return
+      }
+      if (k === 'r') setRotation((rotation + 1) % 4)
+      if (k === 'g') setGrid(!grid)
+      if (k === 'f') e.reset()
+      if (k === 'm') setMirror(!mirror)
+      if (/^[1-8]$/.test(k)) choose(tools[+k - 1][0])
+    }
+    const stop = (ev: KeyboardEvent) => e.keys.delete(ev.key.toLowerCase()),
+      blur = () => e.keys.clear()
+    window.addEventListener('keydown', key)
+    window.addEventListener('keyup', stop)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('keyup', stop)
+      window.removeEventListener('blur', blur)
+    }
+  })
+  function toggle(id: string) {
+    const n = state.current
+    update({ ...n, done: n.done.includes(id) ? n.done.filter((d) => d !== id) : n.done.concat(id) })
+  }
+  function pick(id: number) {
+    setID(id)
+    setRotation(0)
+    setTint('')
+    if (tool === '地形' && ['实测', '铺面'].includes(terrain) && catalog[id].cat === '方块') return
+    choose(tool === '涂刷' ? '涂刷' : '放置')
+  }
+  const filtered = list.filter(
+    (it) =>
+      (!onlyFav || fav.includes(it.id)) &&
+      (cat === '全部' || cat === it.cat) &&
+      (!q || it.name.includes(q) || String(it.id).includes(q)),
+  )
+  const photo = s.photo
+  const patchImage = (props: Partial<NonNullable<Space['photo']>>) =>
+    edit((a) => Object.assign(a.photo!, props), false)
+  function loadPhoto(f?: File) {
+    if (!f || !['image/png', 'image/jpeg', 'image/webp'].includes(f.type))
+      return note('请选择 JPG、PNG 或 WebP 游戏截图')
+    const reader = new FileReader()
+    reader.onload = () => {
+      const image = new Image()
+      image.onload = () => {
+        edit((a) => {
+          a.photo = { url: image.src, scale: a.width / image.width, x: 0, z: 0, alpha: 0.68 }
+        })
+        view('俯视图')
+        setStage('现状')
+        requestAnimationFrame(() => engine.current?.reset(undefined, true))
+      }
+      image.src = String(reader.result)
+    }
+    reader.readAsDataURL(f)
+  }
+  function atFocus() {
+    const a = engine.current!.target
+    return { x: Math.min(s.width - 1, Math.floor(a.x)), z: Math.min(s.depth - 1, Math.floor(a.z)) }
+  }
+  const current = selected?.b,
+    sel = current ? catalog[current.id] : null
+  const pop = (key: string) => setMenu(menu === key ? '' : key)
+  const mainTitle = inside ? s.label : p.name
+  const numeric = (v: number, set: (n: number) => void) => (
+    <input
+      type="number"
+      min="-127"
+      max="127"
+      value={v}
+      onChange={(e) => set(Math.max(-127, Math.min(127, Math.round(+e.target.value))))}
+    />
+  )
+  const sidebar = panel && mode !== '漫游'
+  const sharedPrint = drawer === '施工手册' || drawer === '分享'
+
+  return (
+    <>
+      <div className="app">
+        <header className="header">
+          <button aria-label="pokomaker 使用帮助" className="brand" onClick={() => dialog('帮助')}>
+            <img src="/logo.svg" />
+            <span className="wordmark">
+              <b>poko</b>
+              <strong>maker</strong>
+            </span>
+          </button>
+          <span className="sep" />
+          <button className="mapSelect" onClick={() => dialog('地图')}>
+            <MapPin size={18} />
+            {names[p.map]}
+            <ChevronDown size={16} />
+          </button>
+          <nav className="modes">
+            {modes.map(([key, I]) => (
+              <button className={mode === key ? 'active' : ''} key={key} onClick={() => view(key)}>
+                <I size={17} />
+                {key}
+              </button>
+            ))}
+          </nav>
+          <div className="tools">
+            <Icon title="撤销 ⌘Z" click={() => travel()} disabled={!undo.current.length}>
+              <Undo2 />
+            </Icon>
+            <Icon title="重做 ⇧⌘Z" click={() => travel(false)} disabled={!redo.current.length}>
+              <Redo2 />
+            </Icon>
+            <span className="sep" />
+            <Icon title="导入、导出与方案管理" click={() => dialog('方案')}>
+              <FolderOpen />
+            </Icon>
+            <Icon title="手机查看" click={() => dialog('分享')} active={!!sharing}>
+              <QrCode />
+            </Icon>
+            <button className="btn primary" onClick={() => dialog('施工手册')}>
+              <ClipboardList size={18} />
+              施工手册
+            </button>
+          </div>
+        </header>
+        <div className="body">
+          {sidebar && (
+            <aside className="shelf">
+              <div className="shelfHead">
+                <div className="between">
+                  <h2>
+                    <Boxes size={21} />
+                    材料库
+                  </h2>
+                  <div className="row">
+                    <Icon title="我的收藏" active={onlyFav} click={() => setOnlyFav(!onlyFav)}>
+                      <Heart fill={onlyFav ? 'currentColor' : 'none'} />
+                    </Icon>
+                    <Icon title="收起材料库" click={() => setPanel(false)}>
+                      <ChevronLeft />
+                    </Icon>
+                  </div>
+                </div>
+                <label className="search">
+                  <Search size={17} />
+                  <input placeholder="搜索材料名称或编号" value={q} onChange={(e) => setQ(e.target.value)} />
+                  {q && (
+                    <button onClick={() => setQ('')}>
+                      <X size={14} />
+                    </button>
+                  )}
+                </label>
+                <div className="cats">
+                  {cats.map((c) => (
+                    <button key={c} className={cat === c ? 'chosen' : ''} onClick={() => setCat(c)}>
+                      {c}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="scroll">
+                <div className="materials">
+                  {filtered.map((it) => (
+                    <button
+                      className={'swatch ' + (it.id === id ? 'selected' : '')}
+                      key={it.id}
+                      title={it.name + ' · ' + it.size.join('×')}
+                      onClick={() => pick(it.id)}
+                    >
+                      <Thumb id={it.id} />
+                      <span>{it.name}</span>
+                      {it.id === id && <Check className="tick" size={14} strokeWidth={3} />}
+                      {fav.includes(it.id) && <Heart className="star" size={13} fill="currentColor" />}
+                    </button>
+                  ))}
+                </div>
+                {!filtered.length && (
+                  <div className="empty">
+                    <PackageOpen />
+                    <p>{onlyFav ? '此分类暂无收藏' : '没找到匹配的材料'}</p>
+                    <button
+                      className="link"
+                      onClick={() => {
+                        setOnlyFav(false)
+                        setCat('全部')
+                        setQ('')
+                      }}
+                    >
+                      显示全部材料
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="inspector">
+                <div className="between">
+                  <h3>{item.name}</h3>
+                  <Icon
+                    title="收藏所选材料"
+                    active={fav.includes(id)}
+                    click={() => setFav(fav.includes(id) ? fav.filter((f) => f !== id) : fav.concat(id))}
+                  >
+                    <Heart fill={fav.includes(id) ? 'currentColor' : 'none'} />
+                  </Icon>
+                </div>
+                <div className="dimensions">
+                  <span>{item.cat}</span>
+                  <span>{item.size.join(' × ')}</span>
+                  <button className="link" onClick={() => pop('item')}>
+                    材料详情 <ChevronRight size={13} />
+                  </button>
+                </div>
+              </div>
+            </aside>
+          )}
+          <main className={'world ' + (mode === '漫游' ? 'walking' : '')}>
+            <div
+              className="canvas"
+              onPointerDown={down}
+              onPointerMove={move}
+              onPointerUp={up}
+              onPointerCancel={() => (drag.current = null)}
+              onPointerLeave={() => {
+                if (!drag.current && !outline) engine.current?.cursor()
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+              onWheel={(ev) => {
+                const r = ev.currentTarget.getBoundingClientRect()
+                engine.current!.zoom(
+                  Math.exp(Math.max(-0.25, Math.min(0.25, ev.deltaY * 0.0015))),
+                  ev.clientX - r.left,
+                  ev.clientY - r.top,
+                )
+              }}
+            >
+              <canvas ref={canvas} />
+              <canvas ref={top} />
+            </div>
+            {mode !== '俯视图' && (
+              <Lens
+                key={p.key + room}
+                engine={engine}
+                open={menu === 'lens'}
+                close={() => setMenu('')}
+                walking={mode === '漫游'}
+              />
+            )}
+            <div className="projectWrap">
+              {!sidebar && mode !== '漫游' && (
+                <button className="floatIcon" title="材料库" onClick={() => setPanel(true)}>
+                  <PanelLeftOpen size={20} />
+                </button>
+              )}
+              {inside && (
+                <button className="floatIcon" title="回到城镇" onClick={() => goRoom('world')}>
+                  <ArrowLeft size={20} />
+                </button>
+              )}
+              <div className="project glass">
+                <button onClick={() => dialog('方案')}>
+                  <span>{mainTitle}</span>
+                  <ChevronDown size={15} />
+                </button>
+                <small className={saved === '请导出备份' ? 'error' : ''}>
+                  <CheckCircle2 size={14} />
+                  {saved}
+                </small>
+              </div>
+              <button className="stage glass" onClick={() => pop('stage')}>
+                <Layers3 size={16} />
+                {stage === '初始' ? '初始地形' : stage === '现状' ? '当前现状' : '规划中'}
+                <ChevronDown size={14} />
+              </button>
+            </div>
+            {menu === 'stage' && (
+              <div className="pop stageMenu">
+                <h4>视图与编辑对象</h4>
+                {(['初始', '现状', '规划'] as const).map((k, i) => (
+                  <button
+                    className="lineBtn"
+                    key={k}
+                    onClick={() => {
+                      setStage(k)
+                      choose('选择')
+                    }}
+                  >
+                    {['初始地形 · 只读', '当前现状 · 录入存档', '建设规划 · 编辑方案'][i]}
+                    {stage === k && <Check size={16} />}
+                  </button>
+                ))}
+                <button className="lineBtn" onClick={() => dialog('校准')}>
+                  <ImagePlus size={16} />
+                  地图校准
+                </button>
+              </div>
+            )}
+            {menu === 'item' && (
+              <div className="pop detail">
+                <div className="between">
+                  <h3>{item.name}</h3>
+                  <Icon title="关闭" click={() => setMenu('')}>
+                    <X />
+                  </Icon>
+                </div>
+                <p>
+                  {item.id > 0 ? 'No. ' + item.id : '建筑套组'} · 宽{item.size[0]} 高{item.size[1]} 深
+                  {item.size[2]}
+                </p>
+                <p>
+                  {item.needs
+                    ? Object.entries(item.needs)
+                        .map(([key, n]) => key + ' × ' + n)
+                        .join(' + ') +
+                      ' → ' +
+                      item.yield +
+                      ' 件'
+                    : item.get}
+                </p>
+                {item.needs && <small>{item.get}</small>}
+                {item.kit && <p>{item.kit} · 高度参考</p>}
+                {item.paint && (
+                  <div className="colors">
+                    {paints.map((c) => (
+                      <button
+                        key={c}
+                        aria-label={c || '原色'}
+                        style={{ background: c || item.color }}
+                        className={tint === c ? 'selected' : ''}
+                        onClick={() => {
+                          setTint(c)
+                          choose('放置')
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+                <a
+                  className="link"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={
+                    id > 0
+                      ? 'https://pokopia.xzonn.top/i/' + id
+                      : 'https://www.serebii.net/pokemonpokopia/building.shtml'
+                  }
+                >
+                  查看图鉴来源 ↗
+                </a>
+              </div>
+            )}
+            <div className="miniWrap">
+              <div className="mini glass" title="点击小地图定位">
+                <canvas
+                  ref={mini}
+                  onClick={(ev) => {
+                    const r = ev.currentTarget.getBoundingClientRect()
+                    engine.current!.reset({
+                      x: ((ev.clientX - r.left) * s.width) / r.width,
+                      z: ((ev.clientY - r.top) * s.depth) / r.height,
+                    })
+                  }}
+                />
+                <div className="pin" ref={miniPin}>
+                  <Navigation size={17} fill="white" />
+                </div>
+                <b>N</b>
+                <button
+                  title="全图"
+                  onClick={() => {
+                    view('俯视图')
+                    requestAnimationFrame(() => engine.current?.reset(undefined, true))
+                  }}
+                >
+                  <Maximize2 size={15} />
+                </button>
+              </div>
+            </div>
+            <div className="sideTools">
+              <div className="stack glass">
+                <Icon
+                  title={['白天', '黄昏', '夜晚'][day] + ' · 切换光照'}
+                  click={() => setDay((day + 1) % 3)}
+                >
+                  {day === 0 ? <Sun className="sun" /> : day === 1 ? <Sunset /> : <Moon />}
+                </Icon>
+                {mode !== '俯视图' && (
+                  <Icon title="镜头与实机对照" active={menu === 'lens'} click={() => pop('lens')}>
+                    <Camera />
+                  </Icon>
+                )}
+                <Icon
+                  title="剖切与楼层"
+                  active={menu === 'layers' || cut < 128 || !roof}
+                  click={() => pop('layers')}
+                >
+                  <Layers3 />
+                </Icon>
+                <Icon title="网格 G" active={grid} click={() => setGrid(!grid)}>
+                  <Grid3X3 />
+                </Icon>
+              </div>
+              <div className="stack glass">
+                <Icon title="放大" click={() => engine.current!.zoom(0.8)}>
+                  <Plus />
+                </Icon>
+                <Icon title="缩小" click={() => engine.current!.zoom(1.25)}>
+                  <Minus />
+                </Icon>
+                <Icon title="回到施工原点 F" click={() => engine.current!.reset()}>
+                  <Scan />
+                </Icon>
+              </div>
+            </div>
+            {menu === 'layers' && (
+              <div className="pop layers">
+                <div className="between">
+                  <h3>楼层剖切</h3>
+                  <Icon title="关闭" click={() => pop('layers')}>
+                    <X />
+                  </Icon>
+                </div>
+                <div className="lineBtn">最高显示层 {cut === 128 ? '全部' : 'Y ' + cut}</div>
+                <input
+                  type="range"
+                  min={-5}
+                  max={Math.max(10, ...s.plan.items.map((b) => b.y + 1))}
+                  value={cut}
+                  onChange={(e) => setCut(+e.target.value)}
+                />
+                <div className="between">
+                  <button
+                    className="btn"
+                    onClick={() =>
+                      setCut(cut === 128 ? Math.max(0, ...s.plan.items.map((b) => b.y)) - 1 : cut - 1)
+                    }
+                  >
+                    下一层
+                  </button>
+                  <button className="btn" onClick={() => setCut(Math.min(cut + 1, 128))}>
+                    上一层
+                  </button>
+                </div>
+                <label className="lineBtn">
+                  <input type="checkbox" checked={roof} onChange={() => setRoof(!roof)} />
+                  显示屋顶
+                </label>
+                <button
+                  className="link"
+                  onClick={() => {
+                    setCut(128)
+                    setRoof(true)
+                  }}
+                >
+                  显示全部
+                </button>
+              </div>
+            )}
+            {selected && tool === '选择' && (
+              <div className="pop selectedCard">
+                <div className="between">
+                  <h3>{sel?.name || nameOf(cell(selected.x, selected.z).id)}</h3>
+                  <Icon title="取消选择" click={clear}>
+                    <X />
+                  </Icon>
+                </div>
+                <small>
+                  X {selected.x} · Z {selected.z} · Y {current?.y ?? selected.y}　
+                  {stage !== '初始' && s.base.ground[pos(selected.x, selected.z)]?.check
+                    ? '地表已实测'
+                    : p.demo && stage !== '初始'
+                      ? '示例场地'
+                      : '参考 · 待校准'}
+                </small>
+                <p>
+                  距{s.label}　{delta(selected.x - s.origin.x, selected.z - s.origin.z)}
+                </p>
+                {stage !== '初始' && current && (
+                  <div className="row">
+                    <Icon title="移动" click={() => duplicate(true, current)}>
+                      <Move />
+                    </Icon>
+                    <Icon title="复制" click={() => duplicate(false, current)}>
+                      <Copy />
+                    </Icon>
+                    <Icon
+                      title="旋转物件"
+                      click={() => {
+                        const b = { ...current, r: (current.r + 1) % 4 },
+                          reason = valid(b, [current])
+                        if (reason) return note(reason)
+                        changeLayer((l) => (l.items[visible(s, stage).indexOf(current)] = b))
+                        clear()
+                      }}
+                    >
+                      <RotateCw />
+                    </Icon>
+                    <Icon
+                      title="移除"
+                      click={() => {
+                        click(selected, true)
+                        clear()
+                      }}
+                    >
+                      <Eraser />
+                    </Icon>
+                    <button
+                      className="link"
+                      onClick={() => {
+                        pick(current.id)
+                        setPanel(true)
+                      }}
+                    >
+                      用同款
+                    </button>
+                  </div>
+                )}
+                {current?.uid && sel?.rooms && stage === '规划'
+                  ? Array.from({ length: sel.rooms }, (_, j) => (
+                      <button
+                        key={j}
+                        className="btn wide soft"
+                        onClick={() => {
+                          const k = current.uid + ':' + j
+                          if (!p.spaces[k])
+                            edit((_, n) => {
+                              const a = space(10, 8, 5, 4)
+                              a.label = sel.name + ' ' + (j + 1) + 'F'
+                              n.spaces[k] = a
+                            })
+                          goRoom(k)
+                        }}
+                      >
+                        布置室内 · {j + 1}F
+                      </button>
+                    ))
+                  : null}
+                <button
+                  className="lineBtn"
+                  onClick={() => {
+                    const label = prompt('设置地标名称', s.label)
+                    if (label === null) return
+                    edit((a) => {
+                      a.origin = { x: selected.x, z: selected.z }
+                      a.label = label.trim().slice(0, 20) || a.label
+                    })
+                    clear()
+                  }}
+                >
+                  <MapPin size={15} />
+                  设为施工原点
+                </button>
+              </div>
+            )}
+            {mode !== '漫游' ? (
+              <div className="bottomTools">
+                {calibrating ? (
+                  <div className="bubble">
+                    在截图上选取第 {mark.length + 1} 个实测点{' '}
+                    <button onClick={() => setCalibrating(false)}>取消</button>
+                  </div>
+                ) : (
+                  <>
+                    {tool === '地形' && (
+                      <div className="bubble row">
+                        <select
+                          value={terrain}
+                          onChange={(ev) => {
+                            const t = ev.target.value
+                            setTerrain(t)
+                            if (['实测', '铺面'].includes(t) && item.cat !== '方块') setID(1002)
+                            if (t.startsWith('实测')) setStage('现状')
+                          }}
+                        >
+                          {['抬高', '挖低', '平整', '铺面', '水面', '实测', '实测水面'].map((t) => (
+                            <option key={t}>{t}</option>
+                          ))}
+                        </select>
+                        <select value={radius} onChange={(e) => setRadius(+e.target.value)}>
+                          {[1, 3, 5, 9].map((r) => (
+                            <option key={r} value={r}>
+                              {r} × {r}
+                            </option>
+                          ))}
+                        </select>
+                        {['平整', '实测', '实测水面'].includes(terrain) && <>Y {numeric(level, setLevel)}</>}
+                        {['实测', '铺面'].includes(terrain) && item.name}
+                      </div>
+                    )}
+                    {['涂刷', '放置', '蓝图'].includes(tool) && (
+                      <div className="bubble row">
+                        <b>
+                          {tool === '蓝图'
+                            ? tmp.name
+                            : region
+                              ? (region.move ? '移动' : '复制') + ' ' + region.items.length + ' 件'
+                              : item.name}
+                        </b>
+                        <Icon title="旋转 R" click={() => setRotation((rotation + 1) % 4)}>
+                          <RotateCw />
+                        </Icon>
+                        {'南西北东'[rotation]}
+                        {region || tool === '蓝图' ? (
+                          <Icon title="镜像 M" active={mirror} click={() => setMirror(!mirror)}>
+                            <FlipHorizontal2 />
+                          </Icon>
+                        ) : null}
+                        {tool !== '蓝图' && (
+                          <>
+                            <button
+                              className="link"
+                              onClick={() => {
+                                setSnap(!snap)
+                                if (snap) setLevel(cut < 128 ? cut : 0)
+                              }}
+                            >
+                              {snap ? '表面吸附' : '固定 Y'}
+                            </button>
+                            {!snap && numeric(level, setLevel)}
+                          </>
+                        )}
+                        <Icon title="退出" click={() => choose('选择')}>
+                          <X />
+                        </Icon>
+                      </div>
+                    )}
+                    {tool === '测距' && (
+                      <div className="bubble">
+                        {outline
+                          ? '横向 ' +
+                            (outline.w - 1) +
+                            ' 格 · 纵向 ' +
+                            (outline.d - 1) +
+                            ' 格 · 直线 ' +
+                            Math.hypot(outline.w - 1, outline.d - 1).toFixed(1) +
+                            ' 格'
+                          : start
+                            ? '点击终点'
+                            : '点击起点'}
+                      </div>
+                    )}
+                    {tool === '框选' && (
+                      <div className="bubble row">
+                        {outline ? (
+                          <>
+                            <b>
+                              {outline.w} × {outline.d}
+                            </b>
+                            <button className="link" onClick={() => duplicate()}>
+                              复制
+                            </button>
+                            <input
+                              className="zoneName"
+                              value={zoneName}
+                              onChange={(e) => setZoneName(e.target.value)}
+                              placeholder="区域名称"
+                            />
+                            <button
+                              className="link"
+                              onClick={() => {
+                                edit((a) => a.zones.push({ ...outline, name: zoneName || '区域' }))
+                                clear()
+                              }}
+                            >
+                              标注
+                            </button>
+                            <button
+                              className="link"
+                              onClick={() => {
+                                edit((a) => {
+                                  a.zones = a.zones.filter((z) => !inZone(z, outline))
+                                })
+                                clear()
+                              }}
+                            >
+                              清除标注
+                            </button>
+                          </>
+                        ) : (
+                          '拖动框选物件或标注区域'
+                        )}
+                      </div>
+                    )}
+                    <div className="palette glass">
+                      {tools.map(([t, I], i) => (
+                        <button
+                          key={t}
+                          title={tips[t] + ' (' + (i + 1) + ')'}
+                          className={tool === t ? 'active' : ''}
+                          onClick={() => choose(t)}
+                        >
+                          <I size={21} />
+                          <span>{t}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="bottomTools">
+                <div className="bubble row">
+                  W A S D 行走　·　拖动环视
+                  <button className="link" onClick={() => view('3D 建造')}>
+                    退出漫游 Esc
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="coords">
+              <div ref={coords} />
+              <small>
+                {inside
+                  ? '室内尺寸待校准'
+                  : p.demo && stage !== '初始'
+                    ? '示例场地'
+                    : stage === '现状'
+                      ? '正在记录现状'
+                      : '参考地形'}
+              </small>
+            </div>
+            <button title="使用帮助" className="help glass" onClick={() => dialog('帮助')}>
+              ?
+            </button>
+          </main>
+        </div>
+      </div>
+
+      {drawer && (
+        <div
+          className="backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) dialog('')
+          }}
+        >
+          <div
+            role="dialog"
+            aria-label={drawer}
+            className={'dialog ' + (drawer === '施工手册' || drawer === '地图' ? 'large' : '')}
+          >
+            <div className="dialogTitle between">
+              <h2>
+                {drawer === '地图'
+                  ? '选择地图'
+                  : drawer === '方案'
+                    ? '我的方案'
+                    : drawer === '分享'
+                      ? '在手机查看'
+                      : drawer === '蓝图'
+                        ? '建筑蓝图'
+                        : drawer === '校准'
+                          ? '地形校准'
+                          : drawer === '帮助'
+                            ? '关于与操作指南'
+                            : drawer}
+              </h2>
+              <Icon title="关闭" click={() => dialog('')}>
+                <X />
+              </Icon>
+            </div>
+            <div className="dialogBody">
+              {drawer === '地图' && (
+                <>
+                  <p className="hint">
+                    初始图按公开地图的区域色块整理，默认每个采样区约 8 × 8
+                    格。岸线、边界、水位、道路及高度为参考，开工位置请实测。海底和云岛的总格数为估计。
+                  </p>
+                  <div className="maps">
+                    {maps.map((m, i) => (
+                      <button className={i === p.map ? 'on' : ''} key={m.slug} onClick={() => switchMap(i)}>
+                        <TileMap map={i} />
+                        <strong>
+                          {names[i]}
+                          {i === 6 ? ' · 796261941' : ''}
+                        </strong>
+                        <small>
+                          {i > 4 ? '约 ' : ''}
+                          {m.n * 8} × {m.n * 8} 格
+                        </small>
+                      </button>
+                    ))}
+                    <button
+                      className="addCloud"
+                      onClick={() => {
+                        const n = create(6, false, true)
+                        n.name = '我的云岛'
+                        openProject(n)
+                        dialog('校准')
+                      }}
+                    >
+                      <ImagePlus />
+                      从截图新建云岛
+                    </button>
+                  </div>
+                  <div className="actions">
+                    <a className="link" href={mapLink(p.map)} target="_blank" rel="noreferrer">
+                      当前地图资料 ↗
+                    </a>
+                    <button className="btn" onClick={() => dialog('校准')}>
+                      校准当前地图
+                    </button>
+                    <button className="btn primary" onClick={() => openProject(create(p.map))}>
+                      从初始地形新建
+                    </button>
+                  </div>
+                </>
+              )}
+              {drawer === '方案' && (
+                <>
+                  <label className="field">
+                    方案名称
+                    <input
+                      value={p.name}
+                      maxLength={40}
+                      onChange={(e) => update({ ...p, name: e.target.value })}
+                    />
+                  </label>
+                  <div className="actions">
+                    <button className="btn" onClick={() => dialog('地图')}>
+                      <FilePlus2 size={16} />
+                      新方案
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() =>
+                        openProject({ ...structuredClone(p), key: uid(), name: p.name + ' 副本' })
+                      }
+                    >
+                      <Copy size={16} />
+                      创建副本
+                    </button>
+                    <button className="btn" onClick={() => dialog('校准')}>
+                      <ImagePlus size={16} />
+                      校准
+                    </button>
+                  </div>
+                  <h3>本机方案</h3>
+                  {[p, ...all.filter((a) => a.key !== p.key)].map((a) => (
+                    <button key={a.key} className="lineBtn" onClick={() => openProject(a)}>
+                      <span>
+                        {a.name} {a.demo ? '· 示例' : ''}
+                      </span>
+                      <small>
+                        {names[a.map]}　{a.key === p.key ? '当前' : '打开'}
+                      </small>
+                    </button>
+                  ))}
+                  <div className="actions">
+                    <button className="link" onClick={() => openProject(create(0, true))}>
+                      新建河畔示例
+                    </button>
+                    <button className="btn" onClick={() => file.current?.click()}>
+                      <Upload size={15} />
+                      导入 JSON
+                    </button>
+                    <button className="btn primary" onClick={() => save(p.name + '.json', JSON.stringify(p))}>
+                      <Download size={15} />
+                      导出备份
+                    </button>
+                  </div>
+                  <input
+                    type="file"
+                    accept=".json"
+                    ref={file}
+                    hidden
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0]
+                      if (f)
+                        try {
+                          const n = JSON.parse(await f.text())
+                          checkProject(n)
+                          openProject({ ...n, key: uid() })
+                        } catch {
+                          note('无法导入，请选择有效的方案备份')
+                        }
+                    }}
+                  />
+                  <p className="hint">
+                    方案与校准图保存在此浏览器的本地数据库中。清除网站数据或更换浏览器前请导出备份。
+                    {p.demo ? '当前为可编辑示例，场地和植被为示范布置。选择新方案可从原始区域开始。' : ''}
+                  </p>
+                </>
+              )}
+              {drawer === '校准' && (
+                <>
+                  <p className="hint">
+                    上传北向俯视地图，调节底图，让它与场地重合。用实际格数校准比例，再用「地形 →
+                    实测」录入确认过的标高和地表。截图只保存在本机。
+                  </p>
+                  <input
+                    ref={pic}
+                    hidden
+                    type="file"
+                    accept="image/png,image/webp,image/jpeg"
+                    onChange={(e) => loadPhoto(e.target.files?.[0])}
+                  />
+                  <div className="actions">
+                    <button className="btn primary" onClick={() => pic.current?.click()}>
+                      <ImagePlus size={17} />
+                      {photo ? '更换截图' : '导入截图'}
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        view('俯视图')
+                        setStage('现状')
+                        choose('地形')
+                        setTerrain('实测')
+                        setID(1002)
+                        dialog('')
+                      }}
+                    >
+                      实测地形
+                    </button>
+                  </div>
+                  {photo && (
+                    <>
+                      <div className="photoBox">
+                        <img src={photo.url} alt="校准截图" />
+                      </div>
+                      <label className="field">
+                        透明度
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={photo.alpha}
+                          onChange={(e) => patchImage({ alpha: +e.target.value })}
+                        />
+                      </label>
+                      <div className="row">
+                        <label className="field">
+                          起点 X
+                          <input
+                            type="number"
+                            value={photo.x}
+                            onChange={(e) => patchImage({ x: +e.target.value })}
+                          />
+                        </label>
+                        <label className="field">
+                          起点 Z
+                          <input
+                            type="number"
+                            value={photo.z}
+                            onChange={(e) => patchImage({ z: +e.target.value })}
+                          />
+                        </label>
+                      </div>
+                      <label className="field">
+                        每像素格数
+                        <input
+                          type="number"
+                          min=".001"
+                          step=".001"
+                          value={photo.scale}
+                          onChange={(e) => patchImage({ scale: Math.max(0.001, +e.target.value) })}
+                        />
+                      </label>
+                      <div className="row">
+                        <button
+                          className="btn"
+                          onClick={() => {
+                            setMark([])
+                            setCalibrating(true)
+                            choose('选择')
+                            setMode('俯视图')
+                            setStage('现状')
+                            dialog('')
+                          }}
+                        >
+                          点选两个地标
+                        </button>
+                        实际距离{' '}
+                        <input
+                          type="number"
+                          aria-label="实测距离"
+                          min="1"
+                          max="725"
+                          value={real}
+                          onChange={(e) => setReal(Math.min(725, +e.target.value))}
+                        />{' '}
+                        格
+                      </div>
+                      {mark.length === 2 && (
+                        <button
+                          className="btn primary wide"
+                          onClick={() => {
+                            const [a, b] = mark,
+                              r = real / Math.hypot(a.x - b.x, a.z - b.z)
+                            if (!isFinite(r) || r <= 0) return note('请重新点选两个不同地标并填写正数')
+                            patchImage({
+                              scale: photo.scale * r,
+                              x: a.x - (a.x - photo.x) * r,
+                              z: a.z - (a.z - photo.z) * r,
+                            })
+                            setMark([])
+                            dialog('')
+                          }}
+                        >
+                          固定第一个点并校准比例
+                        </button>
+                      )}
+                      <button
+                        className="lineBtn"
+                        onClick={() =>
+                          edit((a) => {
+                            delete a.photo
+                          })
+                        }
+                      >
+                        移除截图
+                      </button>
+                    </>
+                  )}
+                  {(inside || p.blank) && (
+                    <div className="row">
+                      范围 {numericRange(s.width, (n) => edit((a) => (a.width = n)))} ×{' '}
+                      {numericRange(s.depth, (n) => edit((a) => (a.depth = n)))} 格
+                    </div>
+                  )}
+                  <button
+                    className="lineBtn"
+                    onClick={() => {
+                      const a = atFocus()
+                      edit((v) => (v.origin = a))
+                      dialog('')
+                    }}
+                  >
+                    将当前视图中心设为施工原点
+                  </button>
+                </>
+              )}
+              {drawer === '蓝图' && (
+                <>
+                  <p className="hint">
+                    选择蓝图后，在俯视图点选左上角放置。支持旋转和镜像，地块覆盖会更新规划地形。
+                  </p>
+                  {templates.map((t, i) => (
+                    <button
+                      key={i}
+                      className="scheme"
+                      onClick={() => {
+                        if (inside) return note('请先回到城镇')
+                        setBlue(i)
+                        setRotation(0)
+                        setStage('规划')
+                        setMode('俯视图')
+                        setTool('蓝图')
+                        dialog('')
+                      }}
+                    >
+                      <div className={'schemeThumb style' + i}>
+                        <Thumb id={[1409, 1977, 1544][i]} />
+                      </div>
+                      <div>
+                        <h3>
+                          {t.name}　<small>{t.style}</small>
+                        </h3>
+                        <p>{t.info}</p>
+                        <small>
+                          {t.w} × {t.d} 格
+                        </small>
+                      </div>
+                      <ChevronRight size={18} />
+                    </button>
+                  ))}
+                  <button className="btn wide" onClick={() => openProject(create(0, true))}>
+                    打开可编辑的河畔小屋示例
+                  </button>
+                </>
+              )}
+              {drawer === '施工手册' && (
+                <Handbook
+                  data={guide}
+                  change={(k, v) => update({ ...p, stock: { ...p.stock, [k]: v } })}
+                  toggle={toggle}
+                  share={() => dialog('分享')}
+                  jump={(i) => {
+                    const a = guide.issues[i]
+                    goRoom(a.space)
+                    setMode('俯视图')
+                    dialog('')
+                    requestAnimationFrame(() => engine.current!.reset(a))
+                  }}
+                />
+              )}
+              {drawer === '分享' && (
+                <div className="share">
+                  <p>手机与电脑连接同一 Wi-Fi，即可查看当前方案的图纸与备料清单，同步勾选施工进度。</p>
+                  {sharing ? (
+                    <>
+                      {qr && <img src={qr} alt="施工手册二维码" />}
+                      <a target="_blank" rel="noreferrer" href={sharing}>
+                        {sharing}
+                      </a>
+                      <button className="btn" onClick={stopSharing}>
+                        关闭局域网分享
+                      </button>
+                    </>
+                  ) : (
+                    <button className="btn primary" onClick={startSharing}>
+                      <QrCode size={16} />
+                      开启临时分享
+                    </button>
+                  )}
+                  <small>
+                    仅限持有链接的设备，8 小时后或切换方案时失效。电脑和服务需保持运行。校准截图不参与分享。
+                  </small>
+                  <button className="link" onClick={() => window.print()}>
+                    <Printer size={18} />
+                    打印完整施工手册 / 另存 PDF
+                  </button>
+                </div>
+              )}
+              {drawer === '帮助' && (
+                <>
+                  <h3>从一块地开始</h3>
+                  <p>
+                    左上角切换地图，从初始地形新建自己的方案。用「现状」录入已有建筑，再切到「规划」开始建设。点选地块可设定施工地标。俯视图红十字为中心参考点，橙点为施工原点，深绿点为已实测地块。全图模式下点右侧定位键回到原点。
+                  </p>
+                  <h3>鼠标和快捷键</h3>
+                  <p>
+                    拖动旋转，右键或 Shift 拖动平移，滚轮缩放。1–8 切换工具，R 旋转，M 镜像，F 回到原点，G
+                    切换网格。漫游时用 WASD 行走，拖动环视，Esc
+                    退出。右侧相机可以选择街景和鸟瞰，也能临时载入截图做分屏对照。
+                  </p>
+                  <p>
+                    选择建材后，点选表面叠放。铺路用「地形 →
+                    铺面」。框选可复制一层或多层建筑，先在右侧楼层工具调整显示范围。带独立室内的套组可点选进入，室内尺寸默认
+                    10 × 8，需校准。
+                  </p>
+                  <h3>参考资料与精度</h3>
+                  <p>
+                    非官方个人规划工具。区域图为测绘参考，3D
+                    材质、地形高差和色彩为原创示意，不能还原存档。请先校准施工区。数据快照
+                    2026-12-12，部分更新内容尚待核对。
+                  </p>
+                  <div className="links">
+                    {[
+                      ['Xzonn 中文数据库 · CC BY-NC-SA 4.0', 'https://pokopia.xzonn.top/'],
+                      ['套组与特长 · 52Poké', 'https://wiki.52poke.com/wiki/物品列表（Pokopia）/套组'],
+                      ['Serebii 区域图', 'https://www.serebii.net/pokemonpokopia/locations.shtml'],
+                      ['区域高度参考 · 101Leafy', 'https://pokopia.mtwildwood.net/zh-hans/map/'],
+                      ['云岛 · GameWith', mapLink(6)],
+                      ['官方 3.0.0 更新说明', 'https://www.pocoapokemon.jp/tc/news/230/'],
+                    ].map(([k, v]) => (
+                      <a className="link" key={k} href={v} target="_blank" rel="noreferrer">
+                        {k} ↗
+                      </a>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {message && (
+        <div className="toast" role="status">
+          {message}
+        </div>
+      )}
+      {sharedPrint && <PrintHandbook g={guide} />}
+    </>
+  )
+}
+function inZone(a: Pt, b: Zone) {
+  return a.x >= b.x && a.z >= b.z && a.x < b.x + b.w && a.z < b.z + b.d
+}
+function numericRange(n: number, fn: (v: number) => void) {
+  return (
+    <input
+      type="number"
+      min={1}
+      max={512}
+      defaultValue={n}
+      onBlur={(e) => fn(Math.min(512, Math.max(1, Math.round(+e.target.value))))}
+    />
+  )
+}
+const root = createRoot(document.getElementById('root')!)
+if (location.pathname.startsWith('/s/')) root.render(<Mobile />)
+else
+  load()
+    .catch(() => [])
+    .then((a) => root.render(<App initial={a} />))

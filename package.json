@@ -1,0 +1,43 @@
+{
+  "name": "pokomaker",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs --dev",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server.mjs",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "check:ui": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/fredoka": "^5.3.1",
+    "lucide-react": "^1.91.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/nunito": "^5.2.0",
+    "@types/node": "^24.0.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/three": "^0.187.0",
+    "playwright": "^1.55.0",
+    "pngjs": "^7.0.0",
+    "tsx": "^4.21.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0"
+  },
+  "description": "面向 Pokémon Pokopia 玩家的本地三维城镇规划与施工助手",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fjack/pokomaker.git"
+  },
+  "homepage": "https://github.com/fjack/pokomaker#readme",
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}
