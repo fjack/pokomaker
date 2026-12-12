@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import maps from './src/terrain.json' with { type: 'json' }
 const root = path.dirname(fileURLToPath(import.meta.url))
 const dev = process.argv.includes('--dev'),
   port = Number(process.env.PORT || 5186)
@@ -28,6 +29,30 @@ let share,
 function answer(res, v, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
   res.end(JSON.stringify(v))
+}
+// Only the loopback server exposes local terrain. Keep it out of dist and the shared guide.
+const terrain = maps.map(({ slug }) => {
+  const dir = path.join(root, 'pokopia-assets', 'maps', slug)
+  return { surface: path.join(dir, slug + '.json'), solid: path.join(dir, slug + '-solid.json') }
+})
+async function serveTerrain(res, route) {
+  if (route === '/api/terrain') {
+    return answer(res, terrain.map(({ surface, solid }) => ({
+      surface: fs.existsSync(surface),
+      solid: fs.existsSync(solid),
+    })))
+  }
+  const match = /^\/api\/terrain\/(\d+)\/(surface|solid)$/.exec(route)
+  const file = match && terrain[+match[1]]?.[match[2]]
+  if (!file || !fs.existsSync(file)) return answer(res, { error: '本机没有这个版本的地表' }, 404)
+  try {
+    const project = JSON.parse(await fs.promises.readFile(file, 'utf8'))
+    const { initial } = project.spaces.world
+    if (project.map !== +match[1] || !initial) throw Error()
+    return answer(res, initial)
+  } catch {
+    return answer(res, { error: '无法读取该区域的初始地表' }, 422)
+  }
 }
 function serve(req, res, route) {
   const file = route === '/' ? 'index.html' : route.replace(/^\//, '')
@@ -109,6 +134,10 @@ const server = http.createServer(async (req, res) => {
     if (!['localhost:' + port, '127.0.0.1:' + port].includes(host)) return answer(res, null, 403)
     const route = req.url.split('?')[0]
     if (route.startsWith('/api/')) {
+      if (route === '/api/terrain' || route.startsWith('/api/terrain/')) {
+        if (req.method !== 'GET') return answer(res, null, 405)
+        return await serveTerrain(res, route)
+      }
       if (req.method === 'POST') {
         if (req.headers.origin !== 'http://' + host || req.headers['content-type'] !== 'application/json')
           return answer(res, null, 403)

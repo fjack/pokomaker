@@ -40,9 +40,10 @@ export function drawMap(c: HTMLCanvasElement, v: View, mini = false) {
       const a = get(s, map, x, z, stage, blank)
       g.fillStyle = a.id === -11 ? (map === 3 ? '#dde8e6' : '#93bec8') : colorOf(a.id)
       g.fillRect(n * x, n * z, n, n)
-      if (!mini && a.h !== 0) {
-        g.fillStyle = a.h > 0 ? '#fff' : '#234'
-        g.globalAlpha = Math.min(0.3, Math.abs(a.h) * 0.045)
+      const shade = a.h - (s.initial?.datum ?? 0)
+      if (!mini && shade !== 0) {
+        g.fillStyle = shade > 0 ? '#fff' : '#234'
+        g.globalAlpha = Math.min(0.3, Math.abs(shade) * (s.initial ? 0.013 : 0.045))
         g.fillRect(n * x, n * z, n, n)
         g.globalAlpha = 1
       }
@@ -179,6 +180,10 @@ export class Viewport {
     } else {
       this.target.z = Math.min(s.depth - 0.5, this.target.z + Math.min(6, s.depth / 3))
     }
+    if (s.initial && this.cell(Math.floor(this.target.x), Math.floor(this.target.z)).missing) {
+      this.target.x = s.origin.x + 0.5
+      this.target.z = s.origin.z + 0.5
+    }
     this.yaw = 0
     this.turn = 0.105
     this.posY = this.cell(Math.floor(this.target.x), Math.floor(this.target.z)).h + 1.62
@@ -271,16 +276,18 @@ export class Viewport {
     for (let i = cx * 16; i < (cx + 1) * 16; i++)
       for (let j = cz * 16; j < (cz + 1) * 16; j++) {
         if (!inBounds(s, i, j)) continue
-        const { id, h } = this.cell(i, j)
-        if (id === -11 && map === 3) continue
+        const { id, h, missing } = this.cell(i, j)
+        if (missing || (id === -11 && map === 3)) continue
         let low = h - 1
         for (const [dx, dz] of [
           [1, 0],
           [-1, 0],
           [0, 1],
           [0, -1],
-        ])
-          low = Math.min(low, inBounds(s, i + dx, j + dz) ? this.cell(i + dx, j + dz).h - 1 : h - 3)
+        ]) {
+          const neighbor = inBounds(s, i + dx, j + dz) && this.cell(i + dx, j + dz)
+          low = Math.min(low, neighbor && !neighbor.missing ? neighbor.h - 1 : h - 3)
+        }
         const x = i + 0.5,
           z = j + 0.5
         batch.hit = { x: i, z: j, y: h - 1, id, r: 0 }
@@ -671,11 +678,12 @@ export class Viewport {
         z = k('s') - k('w')
       const tx = this.target.x + dt * 5 * (x * Math.cos(a) + z * Math.sin(a)),
         tz = this.target.z + dt * 5 * (z * Math.cos(a) - x * Math.sin(a))
-      const y = this.foot(tx, tz)
+      const y = this.foot(tx, tz),
+        ground = this.cell(Math.floor(tx), Math.floor(tz))
       if (
         inBounds(this.params.s, tx, tz) &&
         y <= this.posY - 0.5 &&
-        this.cell(Math.floor(tx), Math.floor(tz)).id !== -11
+        !ground.missing && ground.id !== -11
       ) {
         this.target.set(tx, 0, tz)
         this.posY = y + 1.62

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Lens } from './Lens'
+import { TerrainPicker } from './TerrainPicker'
 import {
   Camera,
   Printer,
@@ -21,6 +22,7 @@ import {
   Heart,
   ImagePlus,
   Layers3,
+  Map as MapIcon,
   MapPin,
   Maximize2,
   Minus,
@@ -99,7 +101,7 @@ const modes = [
   ['漫游', Footprints],
 ] as const
 type Tool = (typeof tools)[number][0]
-type Dialog = '' | '地图' | '方案' | '校准' | '蓝图' | '施工手册' | '分享' | '帮助' | '保存蓝图'
+type Dialog = '' | '地图' | '初始地图' | '方案' | '校准' | '蓝图' | '施工手册' | '分享' | '帮助' | '保存蓝图'
 const tips: Record<Tool, string> = {
   选择: '点选物件或地块',
   放置: '单击放置 · R 旋转',
@@ -183,7 +185,8 @@ function App({ initial }: { initial: Project[] }) {
   const [room, setRoom] = useState('world'),
     inside = room !== 'world' && !!p.spaces[room],
     s = p.spaces[room] || p.spaces.world,
-    map = inside ? -1 : p.map
+    map = inside ? -1 : p.map,
+    vertical = s.initial ? 'Z' : 'Y'
   const [stage, setStage] = useState<Stage>('规划'),
     [mode, setMode] = useState<Mode>('3D 建造'),
     [tool, setTool] = useState<Tool>('选择'),
@@ -210,7 +213,7 @@ function App({ initial }: { initial: Project[] }) {
     [blue, setBlue] = useState(0)
   const [terrain, setTerrain] = useState('抬高'),
     [radius, setRadius] = useState(1),
-    [level, setLevel] = useState(0),
+    [level, setLevel] = useState(s.initial?.datum ?? 0),
     [snap, setSnap] = useState(true),
     [zoneName, setZoneName] = useState('住宅区')
   const [saved, setSaved] = useState('保存中'),
@@ -302,6 +305,7 @@ function App({ initial }: { initial: Project[] }) {
     undo.current = []
     redo.current = []
     update(next)
+    if (next.spaces.world.initial || s.initial) setLevel(next.spaces.world.initial?.datum ?? 0)
     setStage('规划')
     setCut(128)
     setDay(0)
@@ -313,6 +317,11 @@ function App({ initial }: { initial: Project[] }) {
   }
   function switchMap(i: number) {
     openProject(i === p.map ? p : all.find((x) => x.map === i && !x.blank) || create(i))
+  }
+  function openTerrain(project: Project) {
+    openProject(project)
+    setStage('初始')
+    note('已新建独立方案。切换到「规划」开始建设，按 F 回到中心参考点。')
   }
   function view(m: Mode) {
     if (!engine.current?.renderer && m !== '俯视图') return note('浏览器未提供 WebGL 2，请开启硬件加速后重试')
@@ -359,7 +368,7 @@ function App({ initial }: { initial: Project[] }) {
         miniPin.current.style.transform =
           'translate(-50%,-50%) rotate(' + (e.isFlat ? 0 : -(e.walking ? e.yaw : e.angle)) + 'rad)'
       }
-      if (coords.current) coords.current.textContent = 'X ' + x + '　Z ' + z + '　Y ' + e.cell(x, z).h
+      if (coords.current) coords.current.textContent = coordinates(x, z, e.cell(x, z).h)
     }
     e.set({ s, map, blank: !!p.blank, stage, mode, grid, cut, roof, day }, key !== lastKey.current)
     lastKey.current = key
@@ -455,6 +464,11 @@ function App({ initial }: { initial: Project[] }) {
   }
   const base = stage === '现状'
   const cell = (x: number, z: number) => get(s, map, x, z, stage, p.blank)
+  // Imported projects expose an east/south/up coordinate system.
+  function coordinates(x: number, z: number, height: number, object = false) {
+    if (!s.initial) return `X ${x}　Z ${z}　Y ${height}`
+    return `X ${x}　Y ${z}　Z ${!object && cell(x, z).missing ? '—' : height}`
+  }
   function changeLayer(fn: (l: Space['plan']) => void) {
     edit((a) => (base ? switchBaseline(a, fn) : fn(a.plan)))
   }
@@ -464,6 +478,10 @@ function App({ initial }: { initial: Project[] }) {
   function valid(b: Block, skip?: Block[]) {
     const [w, , d] = size(b.id, b.r)
     if (!inBounds(s, b.x, b.z) || !inBounds(s, b.x + w - 1, b.z + d - 1)) return '超出地图边界'
+    if (s.initial)
+      for (let x = b.x; x < b.x + w; x++)
+        for (let z = b.z; z < b.z + d; z++)
+          if (cell(x, z).missing) return '缺少初始高程，请先在现状中实测'
     if (b.y > 127 || b.y < -127) return '超出规划高度'
     if (catalog[b.id].cat === '壁纸' && !inside) return '壁纸请放在套组的独立室内'
     if (catalog[b.id].kit && inside) return '套组只能放在室外'
@@ -535,7 +553,8 @@ function App({ initial }: { initial: Project[] }) {
       if (!inBounds(s, x + w - 1, z + d - 1)) return note('地块太小，向地图中心移动')
       for (let i = x; i < x + w; i++)
         for (let j = z; j < z + d; j++)
-          if (cell(i, j).id === -11) return note('蓝图触及参考边界，请换一块空地或先实测校准')
+          if (cell(i, j).id === -11 || cell(i, j).missing)
+            return note('蓝图触及参考边界或缺失区域，请先实测校准')
       if (
         s.plan.items.some((o) => {
           const [a, , c] = size(o.id, o.r)
@@ -551,6 +570,7 @@ function App({ initial }: { initial: Project[] }) {
       return
     }
     if (tool === '地形') {
+      if (cell(x, z).missing && !terrain.startsWith('实测')) return note('缺少初始高程，请先在现状中实测')
       if (terrain.startsWith('实测') && !base) return note('请切换到当前现状录入实测值')
       const r = (radius - 1) / 2
       changeLayer((l) => {
@@ -559,6 +579,7 @@ function App({ initial }: { initial: Project[] }) {
             if (!inBounds(s, i, j) || (!base && cell(i, j).id === -11)) continue
             const old = cell(i, j),
               ground = old.id > 0 ? old.id : 1002
+            if (old.missing && !terrain.startsWith('实测')) continue
             const y =
               terrain === '抬高'
                 ? old.h + 1
@@ -712,7 +733,7 @@ function App({ initial }: { initial: Project[] }) {
     frame.current = requestAnimationFrame(() => {
       const h = locate(e)
       if (!h) return v.cursor()
-      if (coords.current) coords.current.textContent = 'X ' + h.x + '　Z ' + h.z + '　Y ' + h.y
+      if (coords.current) coords.current.textContent = coordinates(h.x, h.z, h.y, !!h.b)
       if (tool === '地形') {
         const r = (radius - 1) / 2
         v.cursor({ ...h, x: h.x - r, z: h.z - r }, radius, radius)
@@ -831,7 +852,8 @@ function App({ initial }: { initial: Project[] }) {
     return { x: Math.min(s.width - 1, Math.floor(a.x)), z: Math.min(s.depth - 1, Math.floor(a.z)) }
   }
   const current = selected?.b,
-    sel = current ? catalog[current.id] : null
+    sel = current ? catalog[current.id] : null,
+    selectedCell = selected && cell(selected.x, selected.z)
   const pop = (key: string) => setMenu(menu === key ? '' : key)
   const mainTitle = inside ? s.label : p.name
   const numeric = (v: number, set: (n: number) => void) => (
@@ -862,6 +884,9 @@ function App({ initial }: { initial: Project[] }) {
             <MapPin size={18} />
             {names[p.map]}
             <ChevronDown size={16} />
+          </button>
+          <button className="terrainLaunch" title="从游戏初始地图新建方案" onClick={() => dialog('初始地图')}>
+            <MapIcon size={16} /> 初始地图
           </button>
           <nav className="modes">
             {modes.map(([key, I]) => (
@@ -1186,11 +1211,11 @@ function App({ initial }: { initial: Project[] }) {
                     <X />
                   </Icon>
                 </div>
-                <div className="lineBtn">最高显示层 {cut === 128 ? '全部' : 'Y ' + cut}</div>
+                <div className="lineBtn">最高显示层 {cut === 128 ? '全部' : vertical + ' ' + cut}</div>
                 <input
                   type="range"
                   min={-5}
-                  max={Math.max(10, ...s.plan.items.map((b) => b.y + 1))}
+                  max={Math.max(s.initial ? 128 : 10, ...s.plan.items.map((b) => b.y + 1))}
                   value={cut}
                   onChange={(e) => setCut(+e.target.value)}
                 />
@@ -1198,7 +1223,7 @@ function App({ initial }: { initial: Project[] }) {
                   <button
                     className="btn"
                     onClick={() =>
-                      setCut(cut === 128 ? Math.max(0, ...s.plan.items.map((b) => b.y)) - 1 : cut - 1)
+                      setCut(cut === 128 ? Math.max(s.initial?.datum ?? 0, ...s.plan.items.map((b) => b.y)) - 1 : cut - 1)
                     }
                   >
                     下一层
@@ -1222,21 +1247,23 @@ function App({ initial }: { initial: Project[] }) {
                 </button>
               </div>
             )}
-            {selected && tool === '选择' && (
+            {selected && !menu && tool === '选择' && (
               <div className="pop selectedCard">
                 <div className="between">
-                  <h3>{sel?.name || nameOf(cell(selected.x, selected.z).id)}</h3>
+                  <h3>{sel?.name || selectedCell?.sourceName || nameOf(cell(selected.x, selected.z).id)}</h3>
                   <Icon title="取消选择" click={clear}>
                     <X />
                   </Icon>
                 </div>
                 <small>
-                  X {selected.x} · Z {selected.z} · Y {current?.y ?? selected.y}　
+                  {coordinates(selected.x, selected.z, current?.y ?? selectedCell!.h, !!current)}　
                   {stage !== '初始' && s.base.ground[pos(selected.x, selected.z)]?.check
                     ? '地表已实测'
                     : p.demo && stage !== '初始'
                       ? '示例场地'
-                      : '参考 · 待校准'}
+                      : selectedCell?.missing
+                        ? '无固定地形记录'
+                        : selectedCell?.sourceName ? '固定片段 · 待校准' : '参考 · 待校准'}
                 </small>
                 <p>
                   距{s.label}　{delta(selected.x - s.origin.x, selected.z - s.origin.z)}
@@ -1349,7 +1376,7 @@ function App({ initial }: { initial: Project[] }) {
                             </option>
                           ))}
                         </select>
-                        {['平整', '实测', '实测水面'].includes(terrain) && <>Y {numeric(level, setLevel)}</>}
+                        {['平整', '实测', '实测水面'].includes(terrain) && <>{vertical} {numeric(level, setLevel)}</>}
                         {['实测', '铺面'].includes(terrain) && item.name}
                       </div>
                     )}
@@ -1377,10 +1404,10 @@ function App({ initial }: { initial: Project[] }) {
                               className="link"
                               onClick={() => {
                                 setSnap(!snap)
-                                if (snap) setLevel(cut < 128 ? cut : 0)
+                                if (snap) setLevel(cut < 128 ? cut : s.initial?.datum ?? 0)
                               }}
                             >
-                              {snap ? '表面吸附' : '固定 Y'}
+                              {snap ? '表面吸附' : '固定 ' + vertical}
                             </button>
                             {!snap && numeric(level, setLevel)}
                           </>
@@ -1482,7 +1509,7 @@ function App({ initial }: { initial: Project[] }) {
                     ? '示例场地'
                     : stage === '现状'
                       ? '正在记录现状'
-                      : '参考地形'}
+                      : s.initial ? '导入地表 · Z 高度' : '参考地形'}
               </small>
             </div>
             <button title="使用帮助" className="help glass" onClick={() => dialog('帮助')}>
@@ -1502,7 +1529,7 @@ function App({ initial }: { initial: Project[] }) {
           <div
             role="dialog"
             aria-label={drawer}
-            className={'dialog ' + (drawer === '施工手册' || drawer === '地图' ? 'large' : '')}
+            className={'dialog ' + (['施工手册', '地图', '初始地图'].includes(drawer) ? 'large' : '')}
           >
             <div className="dialogTitle between">
               <h2>
@@ -1525,12 +1552,43 @@ function App({ initial }: { initial: Project[] }) {
               </Icon>
             </div>
             <div className="dialogBody">
+              {(drawer === '地图' || drawer === '初始地图' || drawer === '方案') && (
+                <input
+                  type="file"
+                  accept=".json"
+                  ref={file}
+                  hidden
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0]
+                    e.target.value = ''
+                    if (!f) return
+                    try {
+                      const n = JSON.parse(await f.text())
+                      checkProject(n)
+                      if (drawer !== '方案' && !n.spaces.world.initial) return note('请选择带初始地表的方案 JSON')
+                      const project = { ...n, key: uid() }
+                      if (n.spaces.world.initial) openTerrain(project)
+                      else openProject(project)
+                    } catch {
+                      note('无法导入，请选择有效的方案备份')
+                    }
+                  }}
+                />
+              )}
+              {drawer === '初始地图' && (
+                <TerrainPicker current={p.map} onCreate={openTerrain} onImport={() => file.current?.click()} />
+              )}
               {drawer === '地图' && (
                 <>
-                  <p className="hint">
-                    初始图按公开地图的区域色块整理，默认每个采样区约 8 × 8
-                    格。岸线、边界、水位、道路及高度为参考，开工位置请实测。海底和云岛的总格数为估计。
-                  </p>
+                  <div className="terrainLinks">
+                    <button className="btn primary" onClick={() => dialog('初始地图')}>
+                      <MapIcon size={16} /> 游戏初始地图
+                    </button>
+                    <button className="link" onClick={() => file.current?.click()}>
+                      <Upload size={15} /> 导入初始地表 JSON
+                    </button>
+                  </div>
+                  <small>下方为公开地图预设，约每 8 × 8 格采样一次。使用逐格高度请选择「游戏初始地图」。</small>
                   <div className="maps">
                     {maps.map((m, i) => (
                       <button className={i === p.map ? 'on' : ''} key={m.slug} onClick={() => switchMap(i)}>
@@ -1566,7 +1624,7 @@ function App({ initial }: { initial: Project[] }) {
                       校准当前地图
                     </button>
                     <button className="btn primary" onClick={() => openProject(create(p.map))}>
-                      从初始地形新建
+                      {p.spaces.world.initial ? '从公开预设新建' : '从初始地形新建'}
                     </button>
                   </div>
                 </>
@@ -1624,23 +1682,6 @@ function App({ initial }: { initial: Project[] }) {
                       导出备份
                     </button>
                   </div>
-                  <input
-                    type="file"
-                    accept=".json"
-                    ref={file}
-                    hidden
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0]
-                      if (f)
-                        try {
-                          const n = JSON.parse(await f.text())
-                          checkProject(n)
-                          openProject({ ...n, key: uid() })
-                        } catch {
-                          note('无法导入，请选择有效的方案备份')
-                        }
-                    }}
-                  />
                   <p className="hint">
                     方案与校准图保存在此浏览器的本地数据库中。清除网站数据或更换浏览器前请导出备份。
                     {p.demo ? '当前为可编辑示例，场地和植被为示范布置。选择新方案可从原始区域开始。' : ''}
@@ -1705,7 +1746,7 @@ function App({ initial }: { initial: Project[] }) {
                           />
                         </label>
                         <label className="field">
-                          起点 Z
+                          起点 {s.initial ? 'Y' : 'Z'}
                           <input
                             type="number"
                             value={photo.z}
@@ -1882,6 +1923,9 @@ function App({ initial }: { initial: Project[] }) {
               {drawer === '帮助' && (
                 <>
                   <h3>从一块地开始</h3>
+                  <p>
+                    点击顶栏「初始地图」，选择本机区域和地表版本。移动指针查看 Z 高度，点击「新建方案」使用预览中的地表。
+                  </p>
                   <p>
                     左上角切换地图，从初始地形新建自己的方案。用「现状」录入已有建筑，再切到「规划」开始建设。点选地块可设定施工地标。俯视图红十字为中心参考点，橙点为施工原点，深绿点为已实测地块。全图模式下点右侧定位键回到原点。
                   </p>

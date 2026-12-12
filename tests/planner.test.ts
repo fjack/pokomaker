@@ -110,3 +110,33 @@ test('checks each grid position under a building, including a far-corner collisi
   s.plan.ground['154,68'] = { id: 1002, h: 2 }
   assert.equal(book(p).issues.filter((i) => i.reason.includes('被地形遮挡')).length, 2)
 })
+
+test('imported Z-up surfaces preserve gaps, layers, and elevation in the construction guide', () => {
+  const p = create(0)
+  const s = (p.spaces.world = space(2, 2, 0, 0))
+  s.initial = {
+    format: 'xyz-v1',
+    datum: 38,
+    rows: ['2600200000', '3b15d6e04d'],
+    materials: {
+      2: { name: '普通土', id: 1001 },
+      349: { name: '海水', id: 0 },
+      77: { name: '空岛的崖岩', id: 1007 },
+    },
+  }
+  checkProject(JSON.parse(JSON.stringify(p)))
+  assert.equal(get(s, 0, 1, 0).missing, true)
+  assert.deepEqual(get(s, 0, 0, 1), { id: 0, h: 59, sourceName: '海水' })
+  assert.equal(get(s, 0, 1, 1).h, 110)
+  s.base.ground['0,0'] = { id: 1001, h: 39, check: true }
+  s.plan.ground['0,0'] = { id: 1002, h: 41 }
+  assert.equal(get(s, 0, 0, 0, '初始').h, 38)
+  assert.equal(get(s, 0, 0, 0, '现状').h, 39)
+  assert.equal(get(s, 0, 0, 0).h, 41)
+  assert.equal(book(p).fill, 2)
+  assert.deepEqual(book(p).pages.map((page) => page.title), ['地基与铺装 · Z 39', '地基与铺装 · Z 40'])
+  for (const row of ['26002', 'ff00200000', '010ff00000', '0000200000', 'xx00200000']) {
+    s.initial.rows[0] = row
+    assert.throws(() => checkProject(p))
+  }
+})

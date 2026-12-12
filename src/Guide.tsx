@@ -50,7 +50,7 @@ function Page({ page }: { page: Sheet }) {
                 {nameOf(b.id)} {b.tint && <i style={{ background: b.tint }} />}
               </span>
               <span>
-                {delta(b.x - page.origin.x, b.z - page.origin.z)} · Y {b.y} · {'南西北东'[b.r]}
+                {delta(b.x - page.origin.x, b.z - page.origin.z)} · {page.vertical || 'Y'} {b.y} · {'南西北东'[b.r]}
               </span>
             </div>
           ))}

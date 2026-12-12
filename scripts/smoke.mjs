@@ -154,6 +154,7 @@ try {
   assert.ok(payload.guide.pages.length > 0)
   assert.ok(!('spaces' in payload.guide))
   assert.ok(!JSON.stringify(payload.guide).includes('data:image/'))
+  assert.equal((await phone.request.get(new URL('/api/terrain', url).href)).status(), 404)
   assert.equal((await phone.request.get(url.replace(/.$/, 'x'))).status(), 404)
   await tap('关闭局域网分享')
   await btn('开启临时分享').waitFor()
@@ -249,6 +250,38 @@ try {
   await page.locator('.layers label').click()
   await shot('city-open')
   console.log('kit interiors, modern town, cutaway passed')
+  // Exercise the picker even on a checkout without any personal terrain files.
+  const available = await (await page.request.get(origin + '/api/terrain')).json()
+  assert.equal(available.length, 7)
+  await page.route('**/api/terrain', (route) => route.fulfill({
+    json: available.map((_, i) => ({ surface: i === 0, solid: i === 0 })),
+  }))
+  await page.route('**/api/terrain/0/*', (route) => {
+    const solid = route.request().url().endsWith('/solid')
+    return route.fulfill({
+      json: {
+        format: 'xyz-v1',
+        datum: solid ? 29 : 59,
+        rows: Array(240).fill((solid ? '1d002' : '3b15d').repeat(240)),
+        materials: { 2: { id: 1001, name: '普通土' }, 349: { id: 0, name: '海水' } },
+      },
+    })
+  })
+  const oldKey = (await getProject()).key
+  await tap('初始地图')
+  await page.locator('.terrainReadout').getByText('海水').waitFor()
+  await tap('去除流体')
+  await page.locator('.terrainReadout').getByText('普通土').waitFor()
+  assert.match(await page.locator('.terrainReadout').innerText(), /Z 29/)
+  assert.equal((await getProject()).key, oldKey)
+  await tap('新建方案')
+  await awaitSaved()
+  const terrainProject = await getProject()
+  assert.notEqual(terrainProject.key, oldKey)
+  assert.equal(terrainProject.spaces.world.initial.datum, 29)
+  assert.equal(terrainProject.spaces.world.plan.items.length, 0)
+  assert.equal(await page.locator('.stage').innerText(), '初始地形')
+  console.log('initial terrain preview, variant switch and independent project passed')
   assert.deepEqual(errors, [])
 } catch (err) {
   console.log('status', (await page.locator('body').innerText()).slice(-410))

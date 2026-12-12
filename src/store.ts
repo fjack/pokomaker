@@ -1,4 +1,4 @@
-import type { Project, Layer } from './world'
+import type { Project, Layer, Space } from './world'
 import { catalog } from './catalog'
 
 let conn: Promise<IDBDatabase> | undefined
@@ -26,6 +26,26 @@ export async function persist(p: Project) {
     tx.oncomplete = () => ok()
     tx.onabort = () => fail(tx.error)
   })
+}
+function validateInitial({ initial: t, width, depth }: Space) {
+  if (t === undefined) return true
+  if (
+    !t || t.format !== 'xyz-v1' || !Number.isInteger(t.datum) || t.datum < 1 || t.datum > 127 ||
+    !Array.isArray(t.rows) || t.rows.length !== depth || !t.materials || typeof t.materials !== 'object'
+  ) return false
+  for (const [key, v] of Object.entries(t.materials)) {
+    if (!/^[1-9]\d{0,3}$/.test(key) || +key >= 2047 || !v || typeof v.name !== 'string' ||
+        v.name.length > 100 || !Number.isInteger(v.id) || (v.id !== 0 && catalog[v.id]?.cat !== '方块'))
+      return false
+  }
+  for (const row of t.rows) {
+    if (typeof row !== 'string' || row.length !== width * 5 || !/^[a-f0-9]+$/.test(row)) return false
+    for (let i = 0; i < row.length; i += 5) {
+      const value = parseInt(row.slice(i, i + 5), 16)
+      if (value && (value < 4096 || value >= 128 * 4096 || !t.materials[value & 4095])) return false
+    }
+  }
+  return true
 }
 export function checkProject(p: Project) {
   const n = (x: number, max = 1024) => Number.isInteger(x) && Math.abs(x) <= max
@@ -65,6 +85,8 @@ export function checkProject(p: Project) {
       s.depth < 1 ||
       !n(s.origin.x) ||
       !n(s.origin.z) ||
+      !validateInitial(s) ||
+      (s.initial && (s !== p.spaces.world || p.blank)) ||
       !validate(s.base) ||
       !validate(s.plan) ||
       !Array.isArray(s.zones) ||

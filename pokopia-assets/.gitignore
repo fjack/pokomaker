@@ -1,0 +1,17 @@
+# Keep local assets out of Git except for the twelve planner terrain files.
+*
+!/.gitignore
+!/maps/
+!/maps/*/
+!/maps/witheredwastelands/witheredwastelands.json
+!/maps/witheredwastelands/witheredwastelands-solid.json
+!/maps/bleakbeach/bleakbeach.json
+!/maps/bleakbeach/bleakbeach-solid.json
+!/maps/rockyridges/rockyridges.json
+!/maps/rockyridges/rockyridges-solid.json
+!/maps/sparklingskylands/sparklingskylands.json
+!/maps/sparklingskylands/sparklingskylands-solid.json
+!/maps/palettetown/palettetown.json
+!/maps/palettetown/palettetown-solid.json
+!/maps/bubblybasin/bubblybasin.json
+!/maps/bubblybasin/bubblybasin-solid.json

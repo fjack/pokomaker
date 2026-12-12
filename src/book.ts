@@ -13,6 +13,7 @@ import {
 } from './world'
 export type Note = Pt & { reason: string; space: string }
 export type Sheet = {
+  vertical?: 'Y' | 'Z'
   id: string
   origin: Pt
   label: string
@@ -66,7 +67,8 @@ export function book(p: Project) {
         step,
         y: b.y,
         items: [],
-        title: phases[step] + ' · Y ' + b.y,
+        vertical: s.initial ? 'Z' : 'Y',
+        title: phases[step] + (s.initial ? ' · Z ' : ' · Y ') + b.y,
         label: s.label,
         origin: s.origin,
       })
@@ -93,7 +95,8 @@ export function book(p: Project) {
       const verified = map === -1 || b.check
       if (!verified) {
         unchecked.add(k)
-        pending += Math.abs(a.h - b.h)
+        if (!b.missing) pending += Math.abs(a.h - b.h)
+        else warn({ x, z }, '缺少初始高程，请实测')
       } else {
         dig += Math.max(0, b.h - a.h)
         fill += Math.max(0, a.h - b.h)

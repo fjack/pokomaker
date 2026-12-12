@@ -860,6 +860,208 @@ svg {
   align-items: center;
   gap: 9px;
 }
+.terrainLaunch {
+  background: var(--soft);
+  color: var(--deep);
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.terrainLaunch:hover {
+  background: #ccebdd;
+}
+.terrainLinks,
+.terrainFoot {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.terrainLinks {
+  margin-bottom: 10px;
+}
+.terrainLinks ~ .maps {
+  margin-top: 12px;
+}
+.terrainPicker {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(320px, 1.55fr);
+  gap: 24px;
+}
+.terrainVariants {
+  display: flex;
+  background: #eff2ed;
+  padding: 4px;
+  border-radius: 12px;
+}
+.terrainVariants button {
+  height: 34px;
+  flex: 1;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.terrainVariants button[aria-pressed='true'] {
+  background: white;
+  box-shadow: 0 1px 4px #1b392322;
+  color: var(--green);
+}
+.terrainList {
+  display: grid;
+  margin: 14px 0;
+  gap: 5px;
+}
+.terrainList button {
+  display: grid;
+  grid-template-columns: 1fr auto 18px;
+  text-align: left;
+  padding: 0 12px;
+  height: clamp(40px, 6vh, 56px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.terrainList button:hover {
+  background: #f5f8f4;
+}
+.terrainList button[aria-pressed='true'] {
+  background: var(--soft);
+  border-color: #57b695;
+  color: var(--deep);
+}
+.terrainHint {
+  display: block;
+  color: #576e64;
+  line-height: 1.8;
+}
+.terrainCanvas {
+  width: min(100%, max(310px, 48dvh));
+  aspect-ratio: 1;
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin: auto;
+  background-color: #e8ece6;
+  background-image: linear-gradient(#dbe1d9 1px, transparent 1px), linear-gradient(90deg, #dbe1d9 1px, transparent 1px);
+  background-size: 16px 16px;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px #24422f12;
+  overflow: hidden;
+}
+.terrainCanvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  cursor: crosshair;
+}
+.terrainCanvas i {
+  position: absolute;
+  pointer-events: none;
+  background: #ed7747;
+  width: 11px;
+  height: 11px;
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #56332780;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.terrainReadout {
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 39px;
+  color: var(--deep);
+  font-size: 13px;
+}
+.terrainPreview small {
+  display: block;
+}
+.terrainPreview .between {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.terrainPreview strong {
+  font-size: 16px;
+}
+.terrainFoot {
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+  margin-top: 15px;
+}
+.terrainFoot button, .terrainLinks .link {
+  font-size: 13px;
+}
+@media (min-width: 761px) and (max-width: 1320px) {
+  .header .modes {
+    position: static;
+    margin-left: auto;
+    transform: none;
+  }
+}
+@media (max-width: 1100px) {
+  .terrainLaunch {
+    padding: 7px;
+  }
+  .terrainLaunch svg {
+    display: none;
+  }
+}
+@media (min-width: 761px) and (max-width: 820px) {
+  .app .header {
+    gap: 6px;
+    padding: 0 6px;
+  }
+}
+@media (max-width: 435px) {
+  .header .brand {
+    display: none;
+  }
+  .header .mapSelect {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .header .terrainLaunch {
+    font-size: 12px;
+  }
+}
+@media (max-width: 365px) {
+  .header .mapSelect svg:first-child,
+  .header .tools .btn svg {
+    display: none;
+  }
+  .header .tools .btn {
+    margin-left: 0;
+    padding: 7px;
+  }
+}
+@media (max-width: 640px) {
+  .terrainPicker {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .terrainList {
+    grid-template-columns: repeat(3, 1fr);
+    margin: 8px 0;
+  }
+  .terrainList button {
+    display: flex;
+    height: 34px;
+    padding: 0 3px;
+    font-size: 12px;
+  }
+  .terrainList small, .terrainList svg {
+    display: none;
+  }
+  .terrainCanvas {
+    width: min(100%, 37dvh);
+  }
+  .terrainPreview .btn {
+    padding: 8px;
+  }
+}
 .maps {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

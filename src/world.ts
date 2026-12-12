@@ -4,10 +4,19 @@ export const names = ['干巴巴荒野', '暗沉沉海边', '凸隆隆山地', '
 export { maps }
 export type Pt = { x: number; z: number }
 export type Block = Pt & { y: number; id: number; r: number; tint?: string; uid?: string }
-export type Cell = { id: number; h: number; check?: boolean }
+export type Cell = { id: number; h: number; check?: boolean; sourceName?: string; missing?: boolean }
+// Local Z-up imports use the engine's x,z plane and y height internally.
+// Each five-digit hex group stores the surface Z (2) and material code (3).
+export type InitialTerrain = {
+  format: 'xyz-v1'
+  rows: string[]
+  materials: Record<number, { id: number; name: string }>
+  datum: number
+}
 export type Zone = Pt & { w: number; d: number; name: string }
 export type Layer = { items: Block[]; ground: Record<string, Cell> }
 export type Space = {
+  initial?: InitialTerrain
   width: number
   depth: number
   base: Layer
@@ -110,12 +119,19 @@ export const nameOf = (id: number) =>
   catalog[id]?.name ||
   ({ 0: '水面', '-10': '海床', '-11': '区域边缘', '-12': '待校准' } as Record<number, string>)[id] ||
   '未知'
+function initialCell(t: InitialTerrain, x: number, z: number): Cell {
+  const value = parseInt(t.rows[z]?.slice(x * 5, x * 5 + 5), 16)
+  // The datum keeps the camera stable over gaps. It isn't a measured height.
+  if (!value || x < 0) return { id: -12, h: t.datum, missing: true }
+  const material = t.materials[value & 4095]
+  return { id: material.id, h: value >> 12, sourceName: material.name }
+}
 export function get(s: Space, map: number, x: number, z: number, stage: Stage = '规划', blank = false): Cell {
   const k = pos(x, z)
   return (
     (stage === '规划' && s.plan.ground[k]) ||
     (stage !== '初始' && s.base.ground[k]) ||
-    natural(map, x, z, blank)
+    (s.initial ? initialCell(s.initial, x, z) : natural(map, x, z, blank))
   )
 }
 export function visible(s: Space, stage: Stage) {
