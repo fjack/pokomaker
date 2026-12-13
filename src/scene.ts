@@ -1,3 +1,11 @@
+import { changedChunks } from './landscape/columns'
+import { Scenery, surfaceObjects } from './landscape/scenery'
+import { swatch } from './landscape/colors'
+import { objectColor } from './landscape/objects'
+import { footprint, type Original, type Library } from './design/data'
+import type { Landscape } from './landscape/source'
+import { marks } from './design/overlays'
+import { LocalModels } from './design/models'
 import { makeSky } from './shapes'
 import * as T from 'three'
 import { Batch, lighting, release, tintGround } from './art'
@@ -16,7 +24,7 @@ import {
   type Pt,
   type Zone,
 } from './world'
-export type Hit = Pt & { b?: Block; y: number }
+export type Hit = Pt & { b?: Block; y: number; original?: Original; sourceName?: string }
 export type Mode = '俯视图' | '3D 建造' | '漫游'
 export interface View {
   s: Space
@@ -28,6 +36,10 @@ export interface View {
   cut: number
   roof: boolean
   day: number
+  source?: Landscape
+  library?: Library
+  clearing?: boolean
+  compare?: boolean
 }
 export function drawMap(c: HTMLCanvasElement, v: View, mini = false) {
   const { s, map, stage, cut, roof, blank } = v,
@@ -38,7 +50,7 @@ export function drawMap(c: HTMLCanvasElement, v: View, mini = false) {
   for (let z = 0; z < s.depth; z++)
     for (let x = 0; x < s.width; x++) {
       const a = get(s, map, x, z, stage, blank)
-      g.fillStyle = a.id === -11 ? (map === 3 ? '#dde8e6' : '#93bec8') : colorOf(a.id)
+      g.fillStyle = a.id === -11 ? (map === 3 ? '#dde8e6' : '#93bec8') : swatch(a.id, a.sourceName)
       g.fillRect(n * x, n * z, n, n)
       const shade = a.h - (s.initial?.datum ?? 0)
       if (!mini && shade !== 0) {
@@ -47,6 +59,13 @@ export function drawMap(c: HTMLCanvasElement, v: View, mini = false) {
         g.fillRect(n * x, n * z, n, n)
         g.globalAlpha = 1
       }
+    }
+  if (v.source?.objects)
+    for (const o of surfaceObjects(v)) {
+      const a = footprint(o)
+      g.fillStyle = objectColor(o)
+      const pad = mini ? 0 : 0.45
+      g.fillRect(a.x * n + pad, a.z * n + pad, a.w * n - 2 * pad, a.d * n - 2 * pad)
     }
   const center = !blank && maps[map]?.center
   if (center && mini) {
@@ -80,6 +99,16 @@ export class Viewport {
   savedFocus?: T.Vector3
   chunks = new Map<string, T.Group>()
   parts = new T.Group()
+  scenery = new Scenery(() => {
+    this.dirty = true
+  })
+  split = 0.5
+  setSplit(percent: number) {
+    this.split = percent / 100
+    this.dirty = true
+    this.overlay()
+  }
+  private models = new LocalModels()
   guide = new T.Group()
   target = new T.Vector3()
   angle = 0.52
@@ -122,7 +151,8 @@ export class Viewport {
       sun.shadow.normalBias = 0.018
       sun.shadow.bias = -0.00032
       sun.shadow.radius = 2
-      this.scene.add(this.parts, this.guide, this.lamps, this.dome)
+      this.scene.add(this.parts, this.guide, this.lamps, this.dome, this.scenery.props, this.scenery.before)
+      this.scenery.before.visible = false
     } catch {
       this.renderer = undefined
     }
@@ -152,13 +182,18 @@ export class Viewport {
     this.top.height = this.height * devicePixelRatio
     if (this.params) this.refresh()
   }
-  reset(p?: Pt, full = false) {
+  reset(p?: Pt, full = false, rotation = 0) {
     const { s } = this.params
     p = p || (full ? { x: s.width / 2, z: s.depth / 2 } : s.origin)
     this.target.set(p.x + 0.5, 0, p.z + 0.5)
-    this.angle = 0.375
-    this.pitch = 0.515
+    this.angle = 0.375 - (rotation * Math.PI) / 2
+    this.pitch = s.initial ? 0.49 : 0.515
+    if (s.initial) {
+      this.angle = 0.21 - (rotation * Math.PI) / 2
+      this.orbit.fov = 47
+    }
     this.span = Math.min(21, Math.max(s.width, s.depth) * 1.52)
+    if (s.initial) this.span = 17.5
     this.flatspan = full
       ? Math.max((s.width * this.height) / this.width, s.depth) * 1.06
       : Math.min(32, s.depth * 1.2)
@@ -195,9 +230,13 @@ export class Viewport {
     const { mode, day, s } = p
     if (!reset && old?.mode === '漫游' && mode !== '漫游' && this.savedFocus)
       this.target.copy(this.savedFocus)
-    if (!reset && mode === '漫游' && old?.mode !== '漫游') this.enter()
     if (
       old?.s !== s ||
+      old?.source !== p.source ||
+      old?.library !== p.library ||
+      old?.clearing !== p.clearing ||
+      old?.compare !== p.compare ||
+      (s.initial && old?.mode !== p.mode) ||
       old?.stage !== p.stage ||
       old?.roof !== p.roof ||
       old?.cut !== p.cut ||
@@ -205,20 +244,26 @@ export class Viewport {
       old?.grid !== p.grid ||
       reset
     ) {
-      this.clearChunks()
+      const reuse =
+        s.initial &&
+        !reset &&
+        !this.isFlat &&
+        !p.compare &&
+        !old.compare &&
+        old.source === p.source &&
+        old.library === p.library &&
+        old.cut === p.cut &&
+        old.grid === p.grid
+      this.clearChunks(reuse ? changedChunks(old.s, old.stage, s, p.stage) : undefined)
+      this.scenery.reset(p, !!p.compare)
+      if (this.isFlat) drawMap(this.flat, p)
+      this.buildParts()
+    } else if (this.isFlat && old?.mode !== mode) {
       drawMap(this.flat, p)
-      release(this.parts)
-      if (!this.isFlat) {
-        const batch = new Batch()
-        for (const b of this.blocks()) batch.draw(b, day === 2)
-        batch.build(this.parts)
-      }
     } else if (old?.mode === '俯视图' && mode !== '俯视图') {
-      release(this.parts)
-      const b = new Batch()
-      for (const item of this.blocks()) b.draw(item, day === 2)
-      b.build(this.parts)
+      this.buildParts()
     }
+    if (!reset && mode === '漫游' && old?.mode !== '漫游') this.enter()
     this.lamps.clear()
     if (day === 2 && !this.isFlat) {
       for (const b of this.blocks()
@@ -234,7 +279,7 @@ export class Viewport {
       this.image.src = s.photo.url
     }
     this.top.style.pointerEvents = this.isFlat ? 'auto' : 'none'
-    const bg = ['#a5e5ff', '#ffc3a4', '#494b8c'][day]
+    const bg = [s.initial ? '#c6e4e9' : '#a5e5ff', '#ffc3a4', '#494b8c'][day]
     const uniforms = this.dome.material.uniforms
     uniforms.horizon.value.set(bg)
     uniforms.zenith.value.set(['#47aff3', '#df8a9f', '#172253'][day])
@@ -244,11 +289,25 @@ export class Viewport {
     this.scene.fog = new T.Fog(bg, this.walking ? 10 : 30, this.walking ? 51 : 63)
     const { sun, sky } = this.light
     sky.color.set(['#e6eeff', '#ffe1dc', '#b4aeff'][day])
-    sky.intensity = [1.84, 1.58, 1.15][day]
+    sky.intensity = [s.initial ? 1.66 : 1.84, 1.58, 1.15][day]
     sun.color.set(['#fff5dc', '#ffbc79', '#abc9ff'][day])
-    sun.intensity = [2.36, 2.65, 0.85][day]
+    sun.intensity = [s.initial ? 1.94 : 2.36, 2.65, 0.85][day]
+    if (reset && !s.initial && old?.s.initial) this.orbit.fov = 41
     if (reset) this.reset()
     else this.refresh()
+  }
+  private buildParts() {
+    release(this.parts)
+    if (this.isFlat) return
+    const { stage, day, s } = this.params
+    const batch = new Batch()
+    const finishes = stage === '规划' && s.design?.finishes
+    const items = finishes
+      ? this.models.draw(this.parts, this.blocks(), finishes, () => this.buildParts())
+      : this.blocks()
+    for (const b of items) batch.draw(b, day === 2)
+    batch.build(this.parts)
+    this.dirty = true
   }
   blocks() {
     const { s, stage, cut, roof } = this.params
@@ -260,14 +319,21 @@ export class Viewport {
     const { s, stage, map, blank } = this.params
     return get(s, map, x, z, stage, blank)
   }
-  clearChunks() {
-    for (const g of this.chunks.values()) {
+  clearChunks(changed?: Set<string>) {
+    for (const [key, g] of this.chunks) {
+      if (changed && !changed.has(key)) continue
       release(g)
       this.scene.remove(g)
+      this.chunks.delete(key)
     }
-    this.chunks.clear()
   }
   chunk(cx: number, cz: number) {
+    if (this.scenery.columns) {
+      const g = this.scenery.chunk(cx, cz, this.params.grid)
+      this.chunks.set(cx + ',' + cz, g)
+      this.scene.add(g)
+      return
+    }
     const group = new T.Group(),
       batch = new Batch(),
       detail = new Batch()
@@ -401,7 +467,10 @@ export class Viewport {
       Math.min(s.width - 1, Math.floor(t.x)),
       Math.min(s.depth - 1, Math.floor(t.z)),
     ).h
-    t.y = elevation + 2.12
+    t.y =
+      (s.initial
+        ? this.scenery.height(Math.floor(t.x), Math.floor(t.z), Math.min(this.params.cut, elevation))
+        : elevation) + (s.initial ? 1.55 : 2.12)
     if (this.isFlat) {
       this.paintFlat()
       this.onChange()
@@ -421,6 +490,7 @@ export class Viewport {
       if (Math.abs(x - cx) > a || Math.abs(z - cz) > a) {
         this.scene.remove(g)
         release(g)
+        this.scenery.remove(key)
         this.chunks.delete(key)
       }
     }
@@ -428,6 +498,7 @@ export class Viewport {
       for (let z = cz - a; z <= cz + a; z++)
         if (x >= 0 && z >= 0 && x * 16 < s.width && z * 16 < s.depth && !this.chunks.has(x + ',' + z))
           this.chunk(x, z)
+    if (s.initial) this.scenery.update(t.x, t.z, a * 16)
     const { sun } = this.light
     sun.position.copy(t).add(new T.Vector3(-19, day === 1 ? 14 : 32, 17))
     sun.target.position.copy(t)
@@ -440,8 +511,8 @@ export class Viewport {
       const distance = span / (2 * Math.tan((this.orbit.fov * Math.PI) / 360))
       this.orbit.aspect = ratio
       if (this.scene.fog instanceof T.Fog) {
-        this.scene.fog.near = distance * 0.94
-        this.scene.fog.far = distance + 30
+        this.scene.fog.near = s.initial ? distance + 4 : distance * 0.94
+        this.scene.fog.far = distance + (s.initial ? 38 : 30)
       }
       this.orbit.position
         .copy(t)
@@ -470,8 +541,20 @@ export class Viewport {
     ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0)
     ctx.clearRect(0, 0, this.width, this.height)
     if (this.walking) return
+    if (this.params.compare) {
+      ctx.fillStyle = '#29493966'
+      ctx.fillRect(this.split * this.width - 2, 0, 4, this.height)
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(this.split * this.width - 1, 0, 2, this.height)
+      return
+    }
+    if (this.params.s.initial && this.params.stage === '初始') return
     for (const zone of this.params.s.zones) {
-      const pt = new T.Vector3(zone.x + zone.w / 2, 3, zone.z + zone.d / 2).project(this.camera)
+      const pt = new T.Vector3(
+        zone.x + zone.w / 2,
+        this.cell(zone.x, zone.z).h + 3,
+        zone.z + zone.d / 2,
+      ).project(this.camera)
       const x = ((pt.x + 1) * this.width) / 2,
         y = ((1 - pt.y) * this.height) / 2
       ctx.fillStyle = '#163e37de'
@@ -526,7 +609,11 @@ export class Viewport {
             g.fillRect(x + 0.1, z + 0.1, 0.18, 0.18)
           }
     }
-    for (const zone of [...s.zones, ...(this.mark ? [this.mark] : [])]) {
+    if (stage === '规划') marks(g, k, s)
+    for (const zone of [
+      ...(s.initial && stage === '初始' ? [] : s.zones),
+      ...(this.mark ? [this.mark] : []),
+    ]) {
       g.fillStyle = '#fffada44'
       g.strokeStyle = '#195e56'
       g.lineWidth = 2 / k
@@ -600,16 +687,31 @@ export class Viewport {
       const b = this.blocks()
         .filter((v) => v.x <= x && v.z <= z && v.x + size(v.id, v.r)[0] > x && v.z + size(v.id, v.r)[2] > z)
         .sort((a, b) => b.y - a.y)[0]
-      return { x, z, b, y: b ? b.y + size(b.id)[1] : this.cell(x, z).h }
+      const original = b ? undefined : this.scenery.flatAt(x + z * this.params.s.width)
+      return { x, z, b, original, y: b ? b.y + size(b.id)[1] : this.cell(x, z).h }
     }
     this.caster.setFromCamera(
       new T.Vector2((px / this.width) * 2 - 1, 1 - (2 * py) / this.height),
       this.camera,
     )
-    const hits = this.caster.intersectObjects([this.parts, ...this.chunks.values()], true)
+    if (this.params.compare) return
+    const hits = this.caster.intersectObjects([this.parts, this.scenery.props, ...this.chunks.values()], true)
     for (const hit of hits) {
+      if (hit.object.userData.ground && hit.face) {
+        const inside = hit.point.clone().addScaledVector(hit.face.normal, -0.001)
+        const x = Math.floor(inside.x),
+          z = Math.floor(inside.z),
+          y = Math.floor(inside.y)
+        const cols = this.scenery.columns!,
+          code = cols.at(x, z)?.data[y + 128]
+        if (code) {
+          const [name, id] = cols.material(code)
+          return { x, z, y: y + 1, sourceName: name || catalog[id]?.name || (id === 0 ? '水面' : undefined) }
+        }
+      }
       const b: Block = hit.object.userData.targets?.[hit.instanceId ?? -1]
       if (!b) continue
+      if (hit.object.parent === this.scenery.props) return { x: b.x, z: b.z, y: b.y, original: b as Original }
       if (hit.object.parent === this.parts) return { x: b.x, z: b.z, b, y: b.y + size(b.id)[1] }
       return { x: b.x, z: b.z, y: this.cell(b.x, b.z).h }
     }
@@ -650,7 +752,7 @@ export class Viewport {
   foot(px: number, pz: number) {
     const x = Math.floor(px),
       z = Math.floor(pz)
-    let y = this.cell(x, z).h
+    let y = this.scenery.height(x, z, this.cell(x, z).h)
     for (const b of this.blocks()) {
       const [w, h, d] = size(b.id, b.r)
       if (
@@ -680,18 +782,26 @@ export class Viewport {
         tz = this.target.z + dt * 5 * (z * Math.cos(a) - x * Math.sin(a))
       const y = this.foot(tx, tz),
         ground = this.cell(Math.floor(tx), Math.floor(tz))
-      if (
-        inBounds(this.params.s, tx, tz) &&
-        y <= this.posY - 0.5 &&
-        !ground.missing && ground.id !== -11
-      ) {
+      if (inBounds(this.params.s, tx, tz) && y <= this.posY - 0.5 && !ground.missing && ground.id !== -11) {
         this.target.set(tx, 0, tz)
         this.posY = y + 1.62
         this.refresh()
       }
     }
     if (this.dirty && !this.isFlat) {
-      this.renderer?.render(this.scene, this.camera)
+      const r = this.renderer!
+      r.render(this.scene, this.camera)
+      if (this.params.compare && this.split > 0) {
+        const planned = [this.parts, this.scenery.props, this.guide, this.lamps, ...this.chunks.values()]
+        for (const g of planned) g.visible = false
+        this.scenery.before.visible = true
+        r.setScissorTest(true)
+        r.setScissor(0, 0, this.width * this.split, this.height)
+        r.render(this.scene, this.camera)
+        r.setScissorTest(false)
+        this.scenery.before.visible = false
+        for (const g of planned) g.visible = true
+      }
       this.dirty = false
     }
   }
@@ -700,6 +810,8 @@ export class Viewport {
     this.clearChunks()
     release(this.parts)
     release(this.guide)
+    this.models.dispose()
+    this.scenery.dispose()
     this.light.sun.shadow.dispose()
     this.dome.geometry.dispose()
     this.dome.material.dispose()

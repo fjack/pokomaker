@@ -155,7 +155,8 @@ try {
   assert.ok(!('spaces' in payload.guide))
   assert.ok(!JSON.stringify(payload.guide).includes('data:image/'))
   assert.equal((await phone.request.get(new URL('/api/terrain', url).href)).status(), 404)
-  assert.equal((await phone.request.get(url.replace(/.$/, 'x'))).status(), 404)
+  assert.equal((await phone.request.get(new URL('/api/design/library', url).href)).status(), 404)
+  assert.equal((await phone.request.get(url.replace(/.$/, url.endsWith('x') ? 'y' : 'x'))).status(), 404)
   await tap('关闭局域网分享')
   await btn('开启临时分享').waitFor()
   assert.equal(

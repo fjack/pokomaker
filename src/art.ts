@@ -183,15 +183,13 @@ export class Batch {
       .setPosition(x, y, z)
     const k = tex + ':' + tex
     if (!this.store.has(k)) this.store.set(k, [])
-    this.store
-      .get(k)!
-      .push({
-        m: m.premultiply(this.origin),
-        c: typeof col === 'string' ? new T.Color(col) : col,
-        hit: this.hit,
-      })
+    this.store.get(k)!.push({
+      m: m.premultiply(this.origin),
+      c: typeof col === 'string' ? new T.Color(col) : col,
+      hit: this.hit,
+    })
   }
-  draw(b: Block, night = false, icon = false) {
+  draw(b: Block, night = false, icon = false, target = b) {
     const { x, y, z, id, r } = b,
       it = catalog[id],
       kind = it.kind,
@@ -199,12 +197,11 @@ export class Batch {
     const [width, , depth] = size(id, r),
       [w, h, d] = it.size
     this.origin.makeRotationY((-r * Math.PI) / 2).setPosition(x + width * 0.5, y, z + depth * 0.5)
-    this.hit = b
+    this.hit = target
     const add = this.add.bind(this),
       timber = '#825134',
       dark = '#563b29',
-      gold = '#ffca64',
-      leaf = '#78af41'
+      gold = '#ffca64'
     const lit = night ? 'lit' : 'plain'
     const post = (a: number, v: number, l: number, c: string) => add(a, l / 2, v, 0.14, l, 0.14, c)
     if (

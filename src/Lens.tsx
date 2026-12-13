@@ -85,6 +85,11 @@ export function Lens({
             </button>
           ) : (
             <div className="between">
+              {engine.current?.params.s.initial && (
+                <button className="btn" onClick={() => adjust(47, 0.49, 17.5)}>
+                  场地
+                </button>
+              )}
               <button className="btn" onClick={() => adjust(53, 0.29, 15)}>
                 街景
               </button>

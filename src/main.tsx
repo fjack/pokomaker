@@ -84,6 +84,12 @@ import { book, save, delta, type Guide } from './book'
 import { Handbook, Mobile, PrintHandbook } from './Guide'
 import { checkProject, load, local, persist } from './store'
 import './style.css'
+import { Workbench, type Tab } from './design/Workbench'
+import { mid } from './design/Map'
+import { useLandscape } from './landscape/source'
+import { estimate } from './landscape/layout'
+import { candidates } from './landscape/objects'
+import { checkDesign, flagObjects, footprint, objectKey, protectedAt, type Library } from './design/data'
 
 const tools = [
   ['选择', MousePointer2],
@@ -101,7 +107,18 @@ const modes = [
   ['漫游', Footprints],
 ] as const
 type Tool = (typeof tools)[number][0]
-type Dialog = '' | '地图' | '初始地图' | '方案' | '校准' | '蓝图' | '施工手册' | '分享' | '帮助' | '保存蓝图'
+type Dialog =
+  | ''
+  | '地图'
+  | '初始地图'
+  | '方案'
+  | '校准'
+  | '蓝图'
+  | '施工手册'
+  | '分享'
+  | '帮助'
+  | '保存蓝图'
+  | '规划助手'
 const tips: Record<Tool, string> = {
   选择: '点选物件或地块',
   放置: '单击放置 · R 旋转',
@@ -138,18 +155,26 @@ function Icon({
     </button>
   )
 }
+const IconSet = React.createContext(new Set<number>())
 function Thumb({ id }: { id: number }) {
   const el = useRef<HTMLImageElement>(null)
+  const localIcon = React.useContext(IconSet).has(id)
   useEffect(() => {
     const o = new IntersectionObserver((entries) => {
       if (entries[0].isIntersecting && el.current) {
-        el.current.src = preview(id)!
+        el.current.onerror = () => {
+          if (el.current) {
+            el.current.onerror = null
+            el.current.src = preview(id)!
+          }
+        }
+        el.current.src = localIcon ? '/api/design/icon/' + id : preview(id)!
         o.disconnect()
       }
     })
     if (el.current) o.observe(el.current)
     return () => o.disconnect()
-  }, [id])
+  }, [id, localIcon])
   return <img ref={el} draggable={false} alt="" />
 }
 const mapLink = (i: number) =>
@@ -187,7 +212,10 @@ function App({ initial }: { initial: Project[] }) {
     s = p.spaces[room] || p.spaces.world,
     map = inside ? -1 : p.map,
     vertical = s.initial ? 'Z' : 'Y'
-  const [stage, setStage] = useState<Stage>('规划'),
+  const source = useLandscape(s, map, p.key)
+  const [clearing, setClearing] = useState(false),
+    [compare, setCompare] = useState(false)
+  const [stage, changeStage] = useState<Stage>('规划'),
     [mode, setMode] = useState<Mode>('3D 建造'),
     [tool, setTool] = useState<Tool>('选择'),
     [id, setID] = useState(1002),
@@ -199,8 +227,24 @@ function App({ initial }: { initial: Project[] }) {
     [rotation, setRotation] = useState(0),
     [mirror, setMirror] = useState(false),
     [tint, setTint] = useState('')
+  function setStage(value: Stage) {
+    setClearing(false)
+    setCompare(false)
+    changeStage(value)
+  }
+  const [library, setLibrary] = useState<Library>({ icons: [], models: [] })
+  const [tab, setTab] = useState<Tab>('智能选址')
+  const icons = useMemo(() => new Set(library.icons), [library])
+  const protectedCells = useMemo(() => protectedAt(s), [s])
+  useEffect(() => {
+    local('design/library')
+      .then((v) => {
+        if (Array.isArray(v.icons) && Array.isArray(v.models)) setLibrary(v)
+      })
+      .catch(() => {})
+  }, [])
   const [drawer, setDrawer] = useState<Dialog>(''),
-    [panel, setPanel] = useState(true),
+    [panel, setPanel] = useState(() => window.innerWidth > 760),
     [menu, setMenu] = useState(''),
     [q, setQ] = useState(''),
     [fav, setFav] = useState<number[]>(() => JSON.parse(localStorage.fav || '[]')),
@@ -277,12 +321,19 @@ function App({ initial }: { initial: Project[] }) {
     setTool(t)
     if (t === '蓝图') setDrawer('蓝图')
     if (t === '框选' || t === '测距') setMode('俯视图')
+    if (t !== '选择') setCompare(false)
     if (stage === '初始' && t !== '选择' && t !== '测距') setStage('规划')
     if (t === '地形' && terrain.startsWith('实测') && !base) setTerrain('抬高')
   }
   function dialog(d: Dialog) {
     setDrawer(d)
     setMenu('')
+  }
+  function assistant(name: Tab = inside ? '入住检查' : '智能选址') {
+    setMessage('')
+    engine.current?.keys.clear()
+    setTab(name)
+    dialog('规划助手')
   }
   function travel(back = true) {
     const [a, b] = back ? [undo, redo] : [redo, undo]
@@ -312,8 +363,9 @@ function App({ initial }: { initial: Project[] }) {
     setRoof(true)
     dialog('')
     choose('选择')
-    setMode(next.demo ? '3D 建造' : '俯视图')
-    if (!next.demo) requestAnimationFrame(() => engine.current?.reset(undefined, true))
+    const three = !!engine.current?.renderer && (next.demo || !!next.spaces.world.initial)
+    setMode(three ? '3D 建造' : '俯视图')
+    if (!three) requestAnimationFrame(() => engine.current?.reset(undefined, true))
   }
   function switchMap(i: number) {
     openProject(i === p.map ? p : all.find((x) => x.map === i && !x.blank) || create(i))
@@ -321,11 +373,12 @@ function App({ initial }: { initial: Project[] }) {
   function openTerrain(project: Project) {
     openProject(project)
     setStage('初始')
-    note('已新建独立方案。切换到「规划」开始建设，按 F 回到中心参考点。')
+    note('已新建独立方案。按 F 回到中心参考点，选择「建设完成」开始规划。')
   }
   function view(m: Mode) {
     if (!engine.current?.renderer && m !== '俯视图') return note('浏览器未提供 WebGL 2，请开启硬件加速后重试')
     setMode(m)
+    setCompare(false)
     clear()
     setMenu('')
     if (m === '漫游') {
@@ -368,12 +421,36 @@ function App({ initial }: { initial: Project[] }) {
         miniPin.current.style.transform =
           'translate(-50%,-50%) rotate(' + (e.isFlat ? 0 : -(e.walking ? e.yaw : e.angle)) + 'rad)'
       }
-      if (coords.current) coords.current.textContent = coordinates(x, z, e.cell(x, z).h)
+      if (coords.current) {
+        const h = e.cell(x, z).h
+        coords.current.textContent = coordinates(
+          x,
+          z,
+          e.isFlat ? h : e.scenery.height(x, z, Math.min(h, cut)),
+        )
+      }
     }
-    e.set({ s, map, blank: !!p.blank, stage, mode, grid, cut, roof, day }, key !== lastKey.current)
+    e.set(
+      {
+        s,
+        map,
+        blank: !!p.blank,
+        stage,
+        mode,
+        grid,
+        cut,
+        roof,
+        day,
+        source,
+        library,
+        clearing,
+        compare: compare && mode === '3D 建造',
+      },
+      key !== lastKey.current,
+    )
     lastKey.current = key
     if (mini.current) drawMap(mini.current, e.params, true)
-  }, [p.key, room, s, stage, mode, grid, cut, roof, day])
+  }, [p.key, room, s, stage, mode, grid, cut, roof, day, source, library, clearing, compare])
   useEffect(() => {
     localStorage.lastProject = p.key
     let alive = true
@@ -478,10 +555,12 @@ function App({ initial }: { initial: Project[] }) {
   function valid(b: Block, skip?: Block[]) {
     const [w, , d] = size(b.id, b.r)
     if (!inBounds(s, b.x, b.z) || !inBounds(s, b.x + w - 1, b.z + d - 1)) return '超出地图边界'
-    if (s.initial)
+    if (s.initial || protectedCells.size)
       for (let x = b.x; x < b.x + w; x++)
-        for (let z = b.z; z < b.z + d; z++)
+        for (let z = b.z; z < b.z + d; z++) {
+          if (!base && protectedCells.has(pos(x, z))) return '这里有保留物件，请先在规划助手中解除标记'
           if (cell(x, z).missing) return '缺少初始高程，请先在现状中实测'
+        }
     if (b.y > 127 || b.y < -127) return '超出规划高度'
     if (catalog[b.id].cat === '壁纸' && !inside) return '壁纸请放在套组的独立室内'
     if (catalog[b.id].kit && inside) return '套组只能放在室外'
@@ -510,6 +589,7 @@ function App({ initial }: { initial: Project[] }) {
       }
       return
     }
+    if (compare) return
     if (!erase && tool === '选择') {
       setSelected(h)
       setMenu('')
@@ -527,7 +607,13 @@ function App({ initial }: { initial: Project[] }) {
       return
     }
     if (stage === '初始') return note('初始地形只读，请切换到规划')
+    if (!base && protectedCells.has(pos(x, z)) && !b) return note('这里有保留物件，请先在规划助手中解除标记')
     if (erase || tool === '擦除') {
+      if (h.original) {
+        if (base) return note('原始物件请在规划层标记拆除')
+        edit((a) => flagObjects(a, [h.original!], '拆除'))
+        return
+      }
       if (
         b?.uid &&
         Object.keys(p.spaces).some((k) => k.startsWith(b.uid! + ':')) &&
@@ -552,9 +638,12 @@ function App({ initial }: { initial: Project[] }) {
         d = rotation % 2 ? tmp.w : tmp.d
       if (!inBounds(s, x + w - 1, z + d - 1)) return note('地块太小，向地图中心移动')
       for (let i = x; i < x + w; i++)
-        for (let j = z; j < z + d; j++)
-          if (cell(i, j).id === -11 || cell(i, j).missing)
-            return note('蓝图触及参考边界或缺失区域，请先实测校准')
+        for (let j = z; j < z + d; j++) {
+          if (protectedCells.has(pos(i, j))) return note('蓝图区域有保留物件')
+          const ground = cell(i, j)
+          if (ground.sourceName === '熔岩') return note('蓝图区域含熔岩，请先核实地形')
+          if (ground.id === -11 || ground.missing) return note('蓝图触及参考边界或缺失区域，请先实测校准')
+        }
       if (
         s.plan.items.some((o) => {
           const [a, , c] = size(o.id, o.r)
@@ -570,16 +659,19 @@ function App({ initial }: { initial: Project[] }) {
       return
     }
     if (tool === '地形') {
+      if (s.initial && cut < 128 && cell(x, z).h > cut)
+        return note('地形工具编辑地表。请恢复显示全部，或在分层剖面编辑当前层。')
       if (cell(x, z).missing && !terrain.startsWith('实测')) return note('缺少初始高程，请先在现状中实测')
       if (terrain.startsWith('实测') && !base) return note('请切换到当前现状录入实测值')
       const r = (radius - 1) / 2
       changeLayer((l) => {
         for (let j = z - r; j <= z + r; j++)
           for (let i = x - r; i <= x + r; i++) {
-            if (!inBounds(s, i, j) || (!base && cell(i, j).id === -11)) continue
+            if (!inBounds(s, i, j) || (!base && (cell(i, j).id === -11 || protectedCells.has(pos(i, j)))))
+              continue
             const old = cell(i, j),
               ground = old.id > 0 ? old.id : 1002
-            if (old.missing && !terrain.startsWith('实测')) continue
+            if ((s.initial && old.h > cut) || (old.missing && !terrain.startsWith('实测'))) continue
             const y =
               terrain === '抬高'
                 ? old.h + 1
@@ -589,6 +681,9 @@ function App({ initial }: { initial: Project[] }) {
                     ? level
                     : old.h
             l.ground[pos(i, j)] = {
+              ...(['抬高', '挖低', '平整'].includes(terrain) && old.id > 0 && old.sourceName
+                ? { sourceName: old.sourceName }
+                : {}),
               id: terrain.endsWith('水面') ? 0 : terrain === '铺面' || terrain === '实测' ? id : ground,
               h: Math.max(-127, Math.min(127, y)),
               check: base && terrain.startsWith('实测'),
@@ -775,6 +870,7 @@ function App({ initial }: { initial: Project[] }) {
       const k = event.key.toLowerCase()
       if (k === 'escape') {
         if (drawer) dialog('')
+        else if (compare) setCompare(false)
         else if (mode === '漫游') view('3D 建造')
         else {
           setCalibrating(false)
@@ -815,6 +911,7 @@ function App({ initial }: { initial: Project[] }) {
   }
   function pick(id: number) {
     setID(id)
+    if (window.innerWidth <= 760) setPanel(false)
     setRotation(0)
     setTint('')
     if (tool === '地形' && ['实测', '铺面'].includes(terrain) && catalog[id].cat === '方块') return
@@ -847,10 +944,23 @@ function App({ initial }: { initial: Project[] }) {
     }
     reader.readAsDataURL(f)
   }
+  function resize(axis: 'width' | 'depth', value: number) {
+    const next = { ...s, [axis]: value }
+    if (!checkDesign(next)) return note('新范围会截断规划标记，请先调整标记')
+    edit((a) => {
+      a[axis] = value
+    })
+  }
   function atFocus() {
     const a = engine.current!.target
     return { x: Math.min(s.width - 1, Math.floor(a.x)), z: Math.min(s.depth - 1, Math.floor(a.z)) }
   }
+  const original = selected?.original
+  const action = original && s.design?.flags?.find((o) => objectKey(o) === objectKey(original))?.action
+  const costs = useMemo(
+    () => (outline && s.initial ? estimate(s, map, outline, source?.objects?.all) : null),
+    [outline, s, map, source],
+  )
   const current = selected?.b,
     sel = current ? catalog[current.id] : null,
     selectedCell = selected && cell(selected.x, selected.z)
@@ -869,7 +979,7 @@ function App({ initial }: { initial: Project[] }) {
   const sharedPrint = drawer === '施工手册' || drawer === '分享'
 
   return (
-    <>
+    <IconSet.Provider value={icons}>
       <div className="app">
         <header className="header">
           <button aria-label="pokomaker 使用帮助" className="brand" onClick={() => dialog('帮助')}>
@@ -957,11 +1067,14 @@ function App({ initial }: { initial: Project[] }) {
                     <button
                       className={'swatch ' + (it.id === id ? 'selected' : '')}
                       key={it.id}
-                      title={it.name + ' · ' + it.size.join('×')}
+                      title={it.name + (it.proxy ? ' · 单格占位，尺寸待核' : ' · ' + it.size.join('×'))}
                       onClick={() => pick(it.id)}
                     >
                       <Thumb id={it.id} />
-                      <span>{it.name}</span>
+                      <span>
+                        {it.name}
+                        {it.proxy && <sup>估</sup>}
+                      </span>
                       {it.id === id && <Check className="tick" size={14} strokeWidth={3} />}
                       {fav.includes(it.id) && <Heart className="star" size={13} fill="currentColor" />}
                     </button>
@@ -1028,7 +1141,7 @@ function App({ initial }: { initial: Project[] }) {
               <canvas ref={canvas} />
               <canvas ref={top} />
             </div>
-            {mode !== '俯视图' && (
+            {mode !== '俯视图' && !compare && (
               <Lens
                 key={p.key + room}
                 engine={engine}
@@ -1063,10 +1176,88 @@ function App({ initial }: { initial: Project[] }) {
                 {stage === '初始' ? '初始地形' : stage === '现状' ? '当前现状' : '规划中'}
                 <ChevronDown size={14} />
               </button>
+              <button className="launch" title="规划助手" aria-label="规划助手" onClick={() => assistant()}>
+                <LayoutTemplate size={16} />
+                <span>规划助手</span>
+              </button>
             </div>
+            {s.initial && !menu && !selected && mode !== '漫游' && (
+              <div className="scenes glass" aria-label="初始地图视图">
+                {compare ? (
+                  <>
+                    <b>原貌</b>
+                    <input
+                      type="range"
+                      defaultValue={(engine.current?.split ?? 0.5) * 100}
+                      aria-label="建设前后分隔线"
+                      onChange={(e) => engine.current!.setSplit(+e.target.value)}
+                    />
+                    <b>规划</b>
+                    <button aria-label="关闭前后对比" onClick={() => setCompare(false)}>
+                      <X size={15} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      aria-pressed={stage === '初始' && !clearing}
+                      onClick={() => {
+                        choose('选择')
+                        setStage('初始')
+                      }}
+                    >
+                      游戏原貌
+                    </button>
+                    <button
+                      aria-pressed={clearing}
+                      disabled={!source?.objects}
+                      title="预览移走草木和散件，保留基础设施与标记保留的物件"
+                      onClick={() => {
+                        choose('选择')
+                        setStage('初始')
+                        setClearing(true)
+                      }}
+                    >
+                      清场预览
+                    </button>
+                    <button
+                      aria-pressed={stage === '规划'}
+                      onClick={() => {
+                        choose('选择')
+                        setStage('规划')
+                      }}
+                    >
+                      建设完成
+                    </button>
+                    {mode === '3D 建造' && (
+                      <button
+                        className="diff"
+                        onClick={() => {
+                          choose('选择')
+                          setStage('规划')
+                          engine.current!.setSplit(50)
+                          setCompare(true)
+                        }}
+                      >
+                        前后对比
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
             {menu === 'stage' && (
               <div className="pop stageMenu">
                 <h4>视图与编辑对象</h4>
+                {s.initial && (
+                  <small>
+                    {source?.errors.length
+                      ? source.errors.join(' · ')
+                      : source
+                        ? '本机固定片段 · 模型按外观匹配，材质取自图标。清场预览保留基础设施与已标记保留的物件。'
+                        : '正在核对本机地图…'}
+                  </small>
+                )}
                 {(['初始', '现状', '规划'] as const).map((k, i) => (
                   <button
                     className="lineBtn"
@@ -1176,7 +1367,14 @@ function App({ initial }: { initial: Project[] }) {
                   {day === 0 ? <Sun className="sun" /> : day === 1 ? <Sunset /> : <Moon />}
                 </Icon>
                 {mode !== '俯视图' && (
-                  <Icon title="镜头与实机对照" active={menu === 'lens'} click={() => pop('lens')}>
+                  <Icon
+                    title="镜头与实机对照"
+                    active={menu === 'lens'}
+                    click={() => {
+                      setCompare(false)
+                      pop('lens')
+                    }}
+                  >
                     <Camera />
                   </Icon>
                 )}
@@ -1211,10 +1409,11 @@ function App({ initial }: { initial: Project[] }) {
                     <X />
                   </Icon>
                 </div>
+                {s.initial && <small>3D 按顶面 Z 剖切地形。物件按落点高度显示，俯视底图保留地表。</small>}
                 <div className="lineBtn">最高显示层 {cut === 128 ? '全部' : vertical + ' ' + cut}</div>
                 <input
                   type="range"
-                  min={-5}
+                  min={s.initial ? 1 : -5}
                   max={Math.max(s.initial ? 128 : 10, ...s.plan.items.map((b) => b.y + 1))}
                   value={cut}
                   onChange={(e) => setCut(+e.target.value)}
@@ -1223,7 +1422,11 @@ function App({ initial }: { initial: Project[] }) {
                   <button
                     className="btn"
                     onClick={() =>
-                      setCut(cut === 128 ? Math.max(s.initial?.datum ?? 0, ...s.plan.items.map((b) => b.y)) - 1 : cut - 1)
+                      setCut(
+                        cut === 128
+                          ? Math.max(s.initial?.datum ?? 0, ...s.plan.items.map((b) => b.y)) - 1
+                          : Math.max(s.initial ? 1 : -5, cut - 1),
+                      )
                     }
                   >
                     下一层
@@ -1250,24 +1453,74 @@ function App({ initial }: { initial: Project[] }) {
             {selected && !menu && tool === '选择' && (
               <div className="pop selectedCard">
                 <div className="between">
-                  <h3>{sel?.name || selectedCell?.sourceName || nameOf(cell(selected.x, selected.z).id)}</h3>
+                  <h3>
+                    {original?.name ||
+                      sel?.name ||
+                      selected.sourceName ||
+                      selectedCell?.sourceName ||
+                      nameOf(cell(selected.x, selected.z).id)}
+                  </h3>
                   <Icon title="取消选择" click={clear}>
                     <X />
                   </Icon>
                 </div>
                 <small>
-                  {coordinates(selected.x, selected.z, current?.y ?? selectedCell!.h, !!current)}　
-                  {stage !== '初始' && s.base.ground[pos(selected.x, selected.z)]?.check
-                    ? '地表已实测'
-                    : p.demo && stage !== '初始'
-                      ? '示例场地'
-                      : selectedCell?.missing
-                        ? '无固定地形记录'
-                        : selectedCell?.sourceName ? '固定片段 · 待校准' : '参考 · 待校准'}
+                  {coordinates(
+                    original?.x ?? selected.x,
+                    original?.z ?? selected.z,
+                    current?.y ?? selected.y,
+                    !!current || !!original,
+                  )}
+                  　
+                  {original
+                    ? '原始物件'
+                    : stage !== '初始' && s.base.ground[pos(selected.x, selected.z)]?.check
+                      ? '地表已实测'
+                      : p.demo && stage !== '初始'
+                        ? '示例场地'
+                        : selectedCell?.missing
+                          ? '无固定地形记录'
+                          : selectedCell?.sourceName
+                            ? '固定片段 · 待校准'
+                            : '参考 · 待校准'}
                 </small>
                 <p>
                   距{s.label}　{delta(selected.x - s.origin.x, selected.z - s.origin.z)}
                 </p>
+                {original && (
+                  <>
+                    <small>
+                      占地参考 {footprint(original).w} × {footprint(original).d} · 朝向 {original.r} · 变体{' '}
+                      {original.variant}
+                    </small>
+                    <p>
+                      {mode === '俯视图'
+                        ? library.models.includes(candidates[original.id])
+                          ? '有本机候选模型'
+                          : '示意外观'
+                        : engine.current?.scenery.loaded(original)
+                          ? '本机模型 · 外观匹配'
+                          : '示意外观'}{' '}
+                      · {action ? '已标记' + action : '未标记'}
+                    </p>
+                    <div className="row">
+                      {(['保留', '拆除', undefined] as const).map((k) => (
+                        <button
+                          className="btn"
+                          key={k ?? '取消'}
+                          disabled={action === k}
+                          onClick={() => {
+                            edit((a) => flagObjects(a, [original], k))
+                            if (k === '拆除' && (stage === '规划' || clearing)) clear()
+                            note(k ? '已在规划中标记' + k : '已撤销标记')
+                          }}
+                        >
+                          {k ? '标为' + k : '撤销标记'}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
                 {stage !== '初始' && current && (
                   <div className="row">
                     <Icon title="移动" click={() => duplicate(true, current)}>
@@ -1376,7 +1629,11 @@ function App({ initial }: { initial: Project[] }) {
                             </option>
                           ))}
                         </select>
-                        {['平整', '实测', '实测水面'].includes(terrain) && <>{vertical} {numeric(level, setLevel)}</>}
+                        {['平整', '实测', '实测水面'].includes(terrain) && (
+                          <>
+                            {vertical} {numeric(level, setLevel)}
+                          </>
+                        )}
                         {['实测', '铺面'].includes(terrain) && item.name}
                       </div>
                     )}
@@ -1404,7 +1661,7 @@ function App({ initial }: { initial: Project[] }) {
                               className="link"
                               onClick={() => {
                                 setSnap(!snap)
-                                if (snap) setLevel(cut < 128 ? cut : s.initial?.datum ?? 0)
+                                if (snap) setLevel(cut < 128 ? cut : (s.initial?.datum ?? 0))
                               }}
                             >
                               {snap ? '表面吸附' : '固定 ' + vertical}
@@ -1432,6 +1689,34 @@ function App({ initial }: { initial: Project[] }) {
                             : '点击起点'}
                       </div>
                     )}
+                    {tool === '框选' && costs && (
+                      <div className="bubble areaCosts">
+                        <span>
+                          原始落点 {costs.count ?? '—'} · 标拆 {costs.remove} · 保留 {costs.keep}
+                        </span>
+                        <span>
+                          预计挖 {costs.dig} 格 · 填 {costs.fill} 格 · 新增 {costs.items} 件
+                          {costs.voxels ? ' · 分层编辑 ' + costs.voxels + ' 格' : ''}
+                          {costs.unknown ? ' · 待测 ' + costs.unknown + ' 格' : ''}
+                        </span>
+                        <button className="link" onClick={() => assistant('原始物件')}>
+                          核对与标记
+                        </button>
+                        {costs.bill.length > 0 && (
+                          <details>
+                            <summary>预计用料</summary>
+                            <div>
+                              {costs.bill.map((b) => (
+                                <span key={b.id}>
+                                  {nameOf(b.id)} × {b.count}
+                                </span>
+                              ))}
+                              <small>按落点统计，含预计填方，未扣库存。</small>
+                            </div>
+                          </details>
+                        )}
+                      </div>
+                    )}
                     {tool === '框选' && (
                       <div className="bubble row">
                         {outline ? (
@@ -1439,6 +1724,9 @@ function App({ initial }: { initial: Project[] }) {
                             <b>
                               {outline.w} × {outline.d}
                             </b>
+                            <button className="link" onClick={() => assistant(inside ? '风格' : '栖息地')}>
+                              规划此区
+                            </button>
                             <button className="link" onClick={() => duplicate()}>
                               复制
                             </button>
@@ -1509,7 +1797,16 @@ function App({ initial }: { initial: Project[] }) {
                     ? '示例场地'
                     : stage === '现状'
                       ? '正在记录现状'
-                      : s.initial ? '导入地表 · Z 高度' : '参考地形'}
+                      : s.initial
+                        ? !source
+                          ? '核对本机地图…'
+                          : (source.volume
+                              ? source.volume.solid
+                                ? '分层 · 去流体'
+                                : '分层地形'
+                              : '仅地表') +
+                            (source.objects ? ' · ' + source.objects.all.length + ' 个落点' : ' · 无物件表')
+                        : '参考地形'}
               </small>
             </div>
             <button title="使用帮助" className="help glass" onClick={() => dialog('帮助')}>
@@ -1519,7 +1816,42 @@ function App({ initial }: { initial: Project[] }) {
         </div>
       </div>
 
-      {drawer && (
+      {drawer === '规划助手' && (
+        <Workbench
+          key={p.key + room}
+          project={p}
+          s={s}
+          map={map}
+          room={room}
+          initial={tab}
+          message={message}
+          start={outline ? mid(outline) : selected ? { x: selected.x, z: selected.z } : atFocus()}
+          region={outline}
+          item={current?.id ?? id}
+          blue={blue}
+          library={library}
+          source={source}
+          undo={undo.current.length ? () => travel() : undefined}
+          redo={redo.current.length ? () => travel(false) : undefined}
+          edit={(fn, msg) => {
+            edit(fn)
+            setStage('规划')
+            choose('选择')
+            note(msg)
+          }}
+          terrain={() => dialog('初始地图')}
+          close={() => dialog('')}
+          visit={(pt, mode, rotation, sectionCut) => {
+            setStage('规划')
+            choose('选择')
+            dialog('')
+            setMode(mode === '3D 建造' && engine.current?.renderer ? mode : '俯视图')
+            setCut(sectionCut ?? 128)
+            requestAnimationFrame(() => engine.current?.reset(pt, false, rotation))
+          }}
+        />
+      )}
+      {drawer && drawer !== '规划助手' && (
         <div
           className="backdrop"
           onMouseDown={(e) => {
@@ -1565,7 +1897,8 @@ function App({ initial }: { initial: Project[] }) {
                     try {
                       const n = JSON.parse(await f.text())
                       checkProject(n)
-                      if (drawer !== '方案' && !n.spaces.world.initial) return note('请选择带初始地表的方案 JSON')
+                      if (drawer !== '方案' && !n.spaces.world.initial)
+                        return note('请选择带初始地表的方案 JSON')
                       const project = { ...n, key: uid() }
                       if (n.spaces.world.initial) openTerrain(project)
                       else openProject(project)
@@ -1576,7 +1909,11 @@ function App({ initial }: { initial: Project[] }) {
                 />
               )}
               {drawer === '初始地图' && (
-                <TerrainPicker current={p.map} onCreate={openTerrain} onImport={() => file.current?.click()} />
+                <TerrainPicker
+                  current={p.map}
+                  onCreate={openTerrain}
+                  onImport={() => file.current?.click()}
+                />
               )}
               {drawer === '地图' && (
                 <>
@@ -1588,7 +1925,9 @@ function App({ initial }: { initial: Project[] }) {
                       <Upload size={15} /> 导入初始地表 JSON
                     </button>
                   </div>
-                  <small>下方为公开地图预设，约每 8 × 8 格采样一次。使用逐格高度请选择「游戏初始地图」。</small>
+                  <small>
+                    下方为公开地图预设，约每 8 × 8 格采样一次。使用逐格高度请选择「游戏初始地图」。
+                  </small>
                   <div className="maps">
                     {maps.map((m, i) => (
                       <button className={i === p.map ? 'on' : ''} key={m.slug} onClick={() => switchMap(i)}>
@@ -1822,8 +2161,8 @@ function App({ initial }: { initial: Project[] }) {
                   )}
                   {(inside || p.blank) && (
                     <div className="row">
-                      范围 {numericRange(s.width, (n) => edit((a) => (a.width = n)))} ×{' '}
-                      {numericRange(s.depth, (n) => edit((a) => (a.depth = n)))} 格
+                      范围 {numericRange(s.width, (n) => resize('width', n))} ×{' '}
+                      {numericRange(s.depth, (n) => resize('depth', n))} 格
                     </div>
                   )}
                   <button
@@ -1843,6 +2182,11 @@ function App({ initial }: { initial: Project[] }) {
                   <p className="hint">
                     选择蓝图后，在俯视图点选左上角放置。支持旋转和镜像，地块覆盖会更新规划地形。
                   </p>
+                  {!inside && (
+                    <button className="btn primary" onClick={() => assistant()}>
+                      智能选址 · 试算挖填
+                    </button>
+                  )}
                   {templates.map((t, i) => (
                     <button
                       key={i}
@@ -1924,10 +2268,19 @@ function App({ initial }: { initial: Project[] }) {
                 <>
                   <h3>从一块地开始</h3>
                   <p>
-                    点击顶栏「初始地图」，选择本机区域和地表版本。移动指针查看 Z 高度，点击「新建方案」使用预览中的地表。
+                    点击顶栏「初始地图」选择区域和地表版本。新建后点选原始物件可标记保留或拆除。「清场预览」临时隐去草木和散件，保留基础设施。「建设完成」显示规划结果，可用「前后对比」在同一机位查看差异。
                   </p>
                   <p>
                     左上角切换地图，从初始地形新建自己的方案。用「现状」录入已有建筑，再切到「规划」开始建设。点选地块可设定施工地标。俯视图红十字为中心参考点，橙点为施工原点，深绿点为已实测地块。全图模式下点右侧定位键回到原点。
+                  </p>
+                  <h3>规划助手</h3>
+                  <p>
+                    点左上角绿色按钮，选蓝图后比较推荐地块的挖填成本。点「核对该地块物件」标出想保留的树，
+                    返回选址时会重新计算。也可在主画布框选后点「规划此区」试摆栖息地或更换建筑风格。
+                  </p>
+                  <p>
+                    在「分层剖面」拖动高度或点按剖面，框选后标记挖空、引水或铺设。步道和线路可在
+                    「电力交通」查看和删除。标记跟随方案保存，施工手册单列待核。
                   </p>
                   <h3>鼠标和快捷键</h3>
                   <p>
@@ -1943,8 +2296,8 @@ function App({ initial }: { initial: Project[] }) {
                   <h3>参考资料与精度</h3>
                   <p>
                     非官方个人规划工具。区域图为测绘参考，3D
-                    材质、地形高差和色彩为原创示意，不能还原存档。请先校准施工区。数据快照
-                    2026-12-12，部分更新内容尚待核对。
+                    原始物件优先使用按外观匹配的本机模型，地表材质用同名图标近似。地形和栖息地参考本机 v2.0.1
+                    资料， 未核尺寸按单格占位。入住、环境和交通需在游戏中确认。
                   </p>
                   <div className="links">
                     {[
@@ -1966,13 +2319,13 @@ function App({ initial }: { initial: Project[] }) {
           </div>
         </div>
       )}
-      {message && (
+      {message && drawer !== '规划助手' && (
         <div className="toast" role="status">
           {message}
         </div>
       )}
       {sharedPrint && <PrintHandbook g={guide} />}
-    </>
+    </IconSet.Provider>
   )
 }
 function inZone(a: Pt, b: Zone) {

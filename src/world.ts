@@ -1,3 +1,4 @@
+import type { Design } from './design/data'
 import maps from './terrain.json'
 import { catalog, size } from './catalog'
 export const names = ['干巴巴荒野', '暗沉沉海边', '凸隆隆山地', '亮晶晶空岛', '空空镇', '冒泡泡海底', '云岛']
@@ -16,6 +17,7 @@ export type InitialTerrain = {
 export type Zone = Pt & { w: number; d: number; name: string }
 export type Layer = { items: Block[]; ground: Record<string, Cell> }
 export type Space = {
+  design?: Design
   initial?: InitialTerrain
   width: number
   depth: number

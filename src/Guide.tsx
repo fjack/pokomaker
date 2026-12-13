@@ -162,6 +162,7 @@ export function Handbook({
                   <td>
                     <i style={{ background: colorOf(b.id) }} />
                     {nameOf(b.id)}
+                    {catalog[b.id].proxy && ' (单格占位，待核)'}
                     {catalog[b.id].cat === '壁纸' ? ' (壁纸)' : ''}
                   </td>
                   <td>{b.count}</td>
@@ -188,6 +189,14 @@ export function Handbook({
           <small>
             拆除不自动抵扣库存。按成品合并后向上取整制作批次，未收录配方的物品单独备齐。染色消耗需另核。
           </small>
+          {!!g.notes?.length && (
+            <>
+              <h3>规划标记 · {g.notes.length} 条待核</h3>
+              <small>分层标记按顶面标高列出。标记本身不计入实测挖填与备料。CSV 含全部记录。</small>
+              {g.notes.slice(0, 100).map((t, i) => <p key={i}>{t}</p>)}
+              {g.notes.length > 100 && <p>仅展示前 100 条，请导出 CSV 查看其余记录。</p>}
+            </>
+          )}
           <div className="actions noprint">
             <button className="btn" onClick={() => csv(g)}>
               <FileSpreadsheet size={16} />

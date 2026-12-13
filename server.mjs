@@ -1,3 +1,4 @@
+import { designAssets } from './design-assets.mjs'
 import http from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { randomBytes } from 'node:crypto'
@@ -6,6 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import maps from './src/terrain.json' with { type: 'json' }
 const root = path.dirname(fileURLToPath(import.meta.url))
+const serveDesign = designAssets(root, maps)
 const dev = process.argv.includes('--dev'),
   port = Number(process.env.PORT || 5186)
 const vite = dev
@@ -134,6 +136,10 @@ const server = http.createServer(async (req, res) => {
     if (!['localhost:' + port, '127.0.0.1:' + port].includes(host)) return answer(res, null, 403)
     const route = req.url.split('?')[0]
     if (route.startsWith('/api/')) {
+      if (route.startsWith('/api/design/')) {
+        if (req.method !== 'GET') return answer(res, null, 405)
+        return await serveDesign(route, res, answer)
+      }
       if (route === '/api/terrain' || route.startsWith('/api/terrain/')) {
         if (req.method !== 'GET') return answer(res, null, 405)
         return await serveTerrain(res, route)

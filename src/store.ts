@@ -1,3 +1,4 @@
+import { checkDesign } from './design/data'
 import type { Project, Layer, Space } from './world'
 import { catalog } from './catalog'
 
@@ -54,6 +55,7 @@ export function checkProject(p: Project) {
       Array.isArray(l.items) &&
       l.items.every(
         (b) =>
+          Number.isInteger(b.id) &&
           !!catalog[b.id] &&
           n(b.r, 3) &&
           b.r >= 0 &&
@@ -63,7 +65,8 @@ export function checkProject(p: Project) {
           (!b.tint || /^#[0-9a-f]{6}$/i.test(b.tint)),
       ) &&
       Object.entries(l.ground).every(
-        ([k, b]) => /^\d+,\d+$/.test(k) && n(b.h, 128) && (b.id === 0 || !!catalog[b.id]),
+        ([k, b]) =>
+          /^\d+,\d+$/.test(k) && n(b.h, 128) && (b.sourceName===undefined || (typeof b.sourceName==='string' && b.sourceName.length<=100)) && (b.id === 0 || (Number.isInteger(b.id) && !!catalog[b.id])),
       )
     )
   }
@@ -86,6 +89,7 @@ export function checkProject(p: Project) {
       !n(s.origin.x) ||
       !n(s.origin.z) ||
       !validateInitial(s) ||
+      !checkDesign(s) ||
       (s.initial && (s !== p.spaces.world || p.blank)) ||
       !validate(s.base) ||
       !validate(s.plan) ||

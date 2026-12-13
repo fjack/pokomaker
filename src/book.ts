@@ -1,3 +1,4 @@
+import { planningNotes } from './design/notes'
 import { catalog, size } from './catalog'
 import {
   get,
@@ -172,7 +173,7 @@ export function book(p: Project) {
       if (kind === 'stair' && at(b.x, b.z).some((v) => v.y > b.y && v.y <= b.y + 2))
         warn(b, '楼梯上方净空不足')
       if (
-        kind === 'bush' &&
+        b.id === 1201 &&
         s.zones.some(
           (q) => q.name.includes('栖息地') && b.x >= q.x && b.x < q.x + q.w && b.z >= q.z && b.z < q.z + q.d,
         )
@@ -224,6 +225,7 @@ export function book(p: Project) {
     })
   return {
     ...account(count, p.stock),
+    notes: Object.entries(p.spaces).flatMap(([room, s]) => planningNotes(s, room)),
     remove,
     pages,
     issues,
@@ -354,7 +356,7 @@ export function csv(g: Guide) {
       return [
         b.id < 0 ? '套组' : b.id,
         it.name,
-        it.cat,
+        it.proxy ? '规划占位' : it.cat,
         b.count,
         b.stock,
         b.short,
@@ -374,10 +376,24 @@ export function csv(g: Guide) {
     [],
     ['拆除物', '个数'],
     ...Object.entries(g.remove).map(([k, v]) => [nameOf(+k), v]),
+    [],
+    ['规划标记（待核）'],
+    ...g.notes.map((t) => [t]),
   ]
   save(
     g.name + '-备料.csv',
-    '\uFEFF' + rows.map((row) => row.join(',')).join('\r\n'),
+    '\uFEFF' +
+      rows
+        .map((row) =>
+          row
+            .map((value) => {
+              if (typeof value !== 'string') return value
+              const safe = /^\s*[=+@-]/.test(value) ? "'" + value : value
+              return /[",\r\n]/.test(safe) ? '"' + safe.replaceAll('"', '""') + '"' : safe
+            })
+            .join(','),
+        )
+        .join('\r\n'),
     'text/csv;charset=utf-8',
   )
 }

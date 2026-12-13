@@ -1,3 +1,4 @@
+import habitats from './design/habitats.json'
 import facts from './facts.json'
 export type Item = {
   id: number
@@ -12,8 +13,9 @@ export type Item = {
   cat: string
   kit?: string
   rooms?: number
+  proxy?: boolean
 }
-export const cats = ['全部', '方块', '建筑', '家具', '自然', '套组', '壁纸']
+export const cats = ['全部', '方块', '建筑', '家具', '自然', '套组', '壁纸', '扩展']
 export const catalog: Record<number, Item> = {}
 export const list: Item[] = []
 function group(cat: string, kind: string, s: string) {
@@ -148,3 +150,60 @@ export function size(id: number, r = 0) {
   const [w, h, d] = catalog[id].size
   return r % 2 ? [d, h, w] : [w, h, d]
 }
+
+// Unmeasured parts are explicit planning markers. They have no invented recipes.
+function placeholder(id: number, name: string) {
+  if (!id || catalog[id]) return
+  const kind = /灯|蜡烛|火炬|篝火/.test(name)
+    ? 'light'
+    : /草$|苔藓$/.test(name)
+      ? 'bush'
+      : /花$/.test(name)
+        ? 'flower'
+        : 'marker'
+  const item: Item = {
+    id,
+    name,
+    kind,
+    cat: '扩展',
+    proxy: true,
+    size: [1, 1, 1],
+    get: '规划占位 · 尺寸、用料与获取方式待核',
+    color: kind === 'light' ? '#f2b848' : kind === 'bush' ? '#679d46' : '#849ba8',
+  }
+  list.push((catalog[id] = item))
+}
+export const facilities: Record<number, string> = {
+  1377: '火力发电机',
+  1378: '水力发电机',
+  1379: '风力发电机',
+  1396: '电线杆',
+  1922: '无线输电箱',
+  1463: '铁轨',
+  1457: '缆车搭乘处',
+  1469: '电梯搭乘处',
+  1382: '洒水器',
+  1800: '出水口',
+  1297: '炽热岩石',
+  1298: '冰冷岩石',
+  1299: '沙沙岩石',
+  1300: '潮湿岩石',
+  1778: '篝火',
+  1096: '冰块',
+  1698: '空调',
+}
+for (const [k, name] of Object.entries({
+  ...facilities,
+  1231: '三角树的树桩',
+  1333: '自然风衣柜',
+  1360: '豪华梳妆台',
+  1304: '平底锅',
+  1373: '垃圾桶',
+  1528: '展示台',
+  1332: '自然风矮柜',
+  1768: '画布（崭新）',
+  1561: '箭头指示牌',
+  778: '精致花篱',
+}))
+  placeholder(+k, name)
+for (const h of habitats) for (const it of h.items) placeholder(it.id, it.name)

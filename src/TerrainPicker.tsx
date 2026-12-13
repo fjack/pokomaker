@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, FilePlus2, Mountain, Upload, Waves } from 'lucide-react'
 import { checkProject, local } from './store'
-import { colorOf, create, get, maps, names, type Project } from './world'
+import { swatch } from "./landscape/colors"
+import { create, get, maps, names, type Project } from './world'
 
 type Variant = 'surface' | 'solid'
 type Available = Record<Variant, boolean>
@@ -38,14 +39,14 @@ function Preview({ map, variant, onCreate }: {
       let count = 0, min = 128, max = 0
       for (let z = 0; z < s.depth; z++)
         for (let x = 0; x < s.width; x++) {
-          const { missing, h, id } = get(s, map, x, z, '初始')
+          const { missing, h, id, sourceName } = get(s, map, x, z, '初始')
           if (missing) continue
           count++
           min = Math.min(min, h)
           max = Math.max(max, h)
           const i = z * s.width + x
           heights[i] = h
-          g.fillStyle = colorOf(id)
+          g.fillStyle = swatch(id,sourceName)
           g.fillRect(x, z, 1, 1)
           // Shade changes in elevation without treating missing neighbors as zero.
           const west = (x && heights[i - 1]) || h

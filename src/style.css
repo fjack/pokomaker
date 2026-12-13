@@ -1647,3 +1647,44 @@ svg {
     top: 53%;
   }
 }
+.scenes {
+  position:absolute;
+  top:70px;
+  left:20px;
+  display:flex;
+  align-items:center;
+  padding:4px;
+  gap:2px;
+  font-size:12px;
+  color:#235447;
+  border-radius:13px;
+}
+.scenes button, .scenes b {
+  padding:7px 10px;
+  border-radius:9px;
+  white-space:nowrap;
+  font-weight:750;
+  font-size:inherit;
+}
+.scenes .diff { color:#247664; box-shadow:inset 1px 0 #234b4322; }
+.scenes button[aria-pressed=true] { background:#236453; color:white; }
+.scenes input {width:clamp(90px,17vw,270px);accent-color:#277962}
+.areaCosts { display:flex;gap:13px;flex-wrap:wrap;justify-content:center; }
+@media(max-width:1100px){.scenes{left:12px}}
+@media(max-width:760px){.scenes{top:109px;left:10px}.scenes button{padding:6px}}
+.areaCosts details {position:relative}
+.areaCosts summary {cursor:pointer;color:var(--green);font-weight:700}
+.areaCosts details>div {
+  position:absolute;
+  right:0;
+  bottom:34px;
+  background:var(--white);
+  box-shadow:var(--shadow);
+  padding:12px;
+  border-radius:12px;
+  display:grid;
+  gap:5px;
+  overflow-y:auto;
+  max-height:32vh;
+}
+@media(max-width:760px){.areaCosts {max-width:84vw;white-space:normal;gap:4px 12px}.areaCosts details>div{right:-30px;min-width:190px}}
