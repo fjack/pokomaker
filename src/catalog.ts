@@ -1,3 +1,5 @@
+import { interiorItems } from './beaconInteriorItems'
+import { marine } from './beacon'
 import habitats from './design/habitats.json'
 import facts from './facts.json'
 export type Item = {
@@ -34,6 +36,7 @@ group('方块', 'wood', '1046:e5b06d 1042:b87a42')
 group('方块', 'brick', '1105:c66242')
 group('方块', 'stone', '1076:a1a5a3')
 group('方块', 'plaster', '1100:fff1cf')
+group('方块', 'cotton', '1136:f7f6fa')
 group('方块', 'sand', '1010:f6da88')
 group('建筑', 'log', '1483:99633b')
 group('建筑', 'window', '1544:89cddd')
@@ -64,6 +67,9 @@ group('家具', 'table', '1324:dcad69 1340:c4894c 466:aa6741 2048:7b9e97 2088:da
 group('家具', 'chair', '1328:e6bd71 465:ad6642 1985:9d663e 2046:618c79 1338:d09244')
 group('家具', 'bench', '2047:5a877d 1351:587178 1517:9d9b8e 1339:b67945')
 group('家具', 'chest', '2045:c28346')
+group('家具', 'fireplace', '1723:b89b80')
+group('家具', 'cake', '1830:ed989c')
+group('家具', 'vine', '1557:528246')
 group('方块', 'wood', '1187:eacc93 1152:ba8752 1059:a86a37 695:b77c45 1414:9b6636')
 group(
   '方块',
@@ -75,6 +81,22 @@ group('方块', 'plaster', '696:f4daa0 1135:e3e4d8 502:a0bece 1148:788a90 1163:4
 group('方块', 'soil', '1004:946644 1005:be7956 1006:7d5438')
 group('方块', 'rock', '1009:616164 1040:a96447')
 group('壁纸', 'paper', '2661:b78356 2663:dfb57f 2660:a7a9a4 2665:e29878 2664:ede2cc 2667:48518b')
+group('建筑', 'roof', '455:b9484b 456:b9484b 457:b9484b 470:c4534b 1391:f4eadb')
+group('建筑', 'window', '1858:a1d7dd 666:a1d7dd')
+group('建筑', 'door', '1522:e2ccad 2060:a7cdd4')
+group('建筑', 'fence', '1384:c2d2de 1628:526370')
+group('建筑', 'coastal', '664:b07544 1375:c29568 1913:d5cab8 1914:d5cab8 1915:d5cab8 2070:b27842 2085:b08766')
+group('方块', 'wood', '1106:c58a55')
+group('方块', 'brick', '1108:ba8c66')
+group('方块', 'stone', '1035:b0a594')
+group('自然', 'coastal', '1322:8f8883 1323:918782')
+group(
+  '家具',
+  'coastal',
+  '443:e76353 1374:aa5e38 1378:9b6636 1379:f6e1b3 1396:a48861 1410:f3efd9 1416:bd413e 1425:c58f58 1813:dfdfd6 2078:945e33',
+)
+group('建筑', 'coastal', '1404:e3e1d9')
+for (const item of interiorItems) list.push((catalog[item.id] = item))
 function kit(
   id: number,
   name: string,
@@ -132,6 +154,7 @@ kit(
   2,
   5,
 )
+export const festive = { red: '#bf3738', green: '#516936', white: '#fff9f4' }
 export const paints = [
   '',
   '#db6147',
@@ -145,7 +168,35 @@ export const paints = [
   '#eee8d9',
   '#67412d',
   '#434959',
+  ...Object.values(festive),
+  ...Object.values(marine),
 ]
+const paintNames = [
+  '原色',
+  '红',
+  '橙',
+  '黄',
+  '绿',
+  '青',
+  '蓝',
+  '紫',
+  '粉',
+  '米白',
+  '棕',
+  '黑',
+  '砖红',
+  '松绿',
+  '雪白',
+  '藏青',
+  '酒红',
+  '白',
+  '棕砖',
+  '深棕',
+  '浅灰绿',
+  '银白',
+  '象牙白',
+]
+export const paintName = (tint: string) => paintNames[paints.indexOf(tint)] ?? tint
 export function size(id: number, r = 0) {
   const [w, h, d] = catalog[id].size
   return r % 2 ? [d, h, w] : [w, h, d]

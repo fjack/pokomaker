@@ -1,6 +1,8 @@
+import { drawCoast } from './beaconArt'
+import { drawInterior } from './beaconInteriorArt'
 import { organic, contactMaterial, softPaint } from './shapes'
 import * as T from 'three'
-import { catalog, size } from './catalog'
+import { catalog, festive, size } from './catalog'
 import { type Block, hash, colorOf } from './world'
 
 const cube = new T.BoxGeometry(1, 1, 1)
@@ -30,10 +32,36 @@ function wedge() {
   g.computeVertexNormals()
   return g
 }
+// A hip and a valley meet on a diagonal. Split the cap into triangles
+// to keep adjoining courses flush even when viewed from the side.
+function cornerRoof(valley: boolean) {
+  const a = [-0.5, -0.5, -0.5],
+    b = [0.5, -0.5, -0.5],
+    c = [-0.5, -0.5, 0.5],
+    d = [0.5, -0.5, 0.5]
+  const e = [-0.5, 0.5, -0.5],
+    f = valley ? [0.5, 0.5, -0.5] : b,
+    g = valley ? [-0.5, 0.5, 0.5] : c
+  const p = [a, b, c, b, d, c, a, e, b, b, e, f, a, c, e, c, g, e, e, g, d, e, d, f, b, f, d, c, d, g]
+  const geom = new T.BufferGeometry()
+  geom.setAttribute('position', new T.Float32BufferAttribute(p.flat(), 3))
+  geom.setAttribute(
+    'uv',
+    new T.Float32BufferAttribute(
+      p.flatMap(([x, , z]) => [x + 0.5, z + 0.5]),
+      2,
+    ),
+  )
+  geom.computeVertexNormals()
+  return geom
+}
 const ramp = wedge()
 const forms: Record<string, T.BufferGeometry> = {
   ramp,
+  hip: cornerRoof(false),
+  valley: cornerRoof(true),
   cube,
+  disc: new T.CylinderGeometry(0.5, 0.5, 1, 24),
   shadow: new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
 }
 for (const f of ['crown', 'bud', 'trunk', 'pine', 'blade']) forms[f] = organic(f)
@@ -52,7 +80,26 @@ function paint(name: string) {
       y = Math.floor(hash(77, k) * 16) * 4
     rect(x, y, 4, 4, 'rgba(60,44,17,' + hash(33, k) * (name === 'leaf' ? 0.19 : 0.045) + ')')
   }
-  if (name === 'wood' || name === 'log') {
+  if (name === 'siding') {
+    for (let x = 0; x < 64; x += 16) {
+      rect(x, 0, 1.4, 64, '#978e88')
+      rect(x + 2, 0, 1.6, 64, '#fffcf5')
+    }
+  } else if (name === 'scales') {
+    for (let j = 0; j < 3; j++)
+      for (let i = -1; i < 3; i++) {
+        const x = i * 32 + (j % 2) * 16,
+          y = j * 22
+        g.fillStyle = '#ac928d'
+        g.beginPath()
+        g.roundRect(x, y, 32, 24, 11)
+        g.fill()
+        g.fillStyle = '#fff8f5'
+        g.beginPath()
+        g.roundRect(x + 1, y, 30, 21, 10)
+        g.fill()
+      }
+  } else if (name === 'wood' || name === 'log') {
     for (let j = 0; j < 4; j++) {
       rect(0, j * 16, 64, 1.4, '#9e8367')
       rect(0, j * 16 + 2, 64, 2, '#fff9e6')
@@ -76,6 +123,24 @@ function paint(name: string) {
       g.fillStyle = i % 3 ? '#98805a0e' : '#fffefb86'
       g.beginPath()
       g.ellipse(2 + 60 * hash(i, 15), 2 + 60 * hash(10, i), 0.5 + hash(i, 77) * 1.7, 0.8, 0, 0, Math.PI * 2)
+      g.fill()
+    }
+  } else if (name === 'redBrick') {
+    // Bake the clay colour here so tinting the bricks leaves the mortar light.
+    rect(0, 0, 64, 64, '#ebba97')
+    for (let j = 0; j < 4; j++)
+      for (let i = -1; i < 2; i++) {
+        const x = (j % 2) * 16 + i * 32
+        rect(x, j * 16, 31, 15, festive.red)
+        rect(x, j * 16, 31, 1, '#eb8463')
+        rect(x, j * 16 + 1, 31, 14, 'rgba(103,40,19,' + hash(j, i) * 0.26 + ')')
+      }
+    for (let i = 0; i < 164; i++) rect(hash(i, 15) * 64, hash(i, 4) * 64, 2, 1, '#ffb99126')
+  } else if (name === 'cotton') {
+    for (let j = 0; j < 180; j++) {
+      g.fillStyle = j % 3 ? '#b0bde015' : '#ffffff60'
+      g.beginPath()
+      g.arc(64 * hash(j, 7), 64 * hash(8, j), hash(j, 26) * 5, 0, Math.PI * 2)
       g.fill()
     }
   } else if (name === 'brick' || name === 'stone') {
@@ -115,6 +180,8 @@ function paint(name: string) {
 }
 const materials = new Map<string, T.Material>()
 function material(kind: string) {
+  if (!materials.has(kind) && kind === 'glassPane')
+    materials.set(kind, new T.MeshBasicMaterial({ transparent: true, opacity: 0.36, depthWrite: false }))
   if (!materials.has(kind) && kind === 'shadow') materials.set(kind, contactMaterial())
   if (!materials.has(kind) && ['crown', 'bud', 'trunk', 'pine', 'blade'].includes(kind))
     materials.set(
@@ -139,6 +206,8 @@ function material(kind: string) {
 const lightcol = (color: string, v: number) => new T.Color(color).multiplyScalar(v)
 type Entry = { m: T.Matrix4; c: T.Color; hit?: Block }
 export class Batch {
+  constructor(private winter = false) {}
+  supports?: Map<string, number>
   store = new Map<string, Entry[]>()
   origin = new T.Matrix4()
   hit?: Block
@@ -152,13 +221,13 @@ export class Batch {
     c: string | T.Color,
     tex = 'plain',
     tilt = 0,
-    slope = false,
+    slope: boolean | 'hip' | 'valley' = false,
   ) {
     const m = new T.Matrix4()
       .makeRotationX(tilt)
       .scale(new T.Vector3(w, h, d))
       .setPosition(x, y, z)
-    const k = tex + ':' + (slope ? 'ramp' : forms[tex] ? tex : 'cube')
+    const k = tex + ':' + (slope === true ? 'ramp' : slope || (forms[tex] ? tex : 'cube'))
     if (!this.store.has(k)) this.store.set(k, [])
     this.store
       .get(k)!
@@ -206,14 +275,42 @@ export class Batch {
     const post = (a: number, v: number, l: number, c: string) => add(a, l / 2, v, 0.14, l, 0.14, c)
     if (
       !icon &&
-      ['tree', 'flower', 'bush', 'pot', 'table', 'bed', 'chair', 'light', 'bench', 'kit', 'fence'].includes(
-        kind,
-      )
+      id !== 2105 &&
+      [
+        'tree',
+        'flower',
+        'bush',
+        'pot',
+        'table',
+        'bed',
+        'chair',
+        'light',
+        'bench',
+        'kit',
+        'fence',
+        'fireplace',
+      ].includes(kind)
     ) {
       const amount = kind === 'tree' ? 2.9 : kind === 'bush' || kind === 'flower' ? 1.47 : 1.23
       add(0, 0.013, 0, w * amount, 1, d * amount, '#ffffff', 'shadow')
     }
-    switch (kind) {
+    // Keep the original functional kind for placement, even with a dedicated mesh.
+    const shapeKind = [1106, 1414, 1522, 1858, 666, 2060, 530, 1384, 1628].includes(id)
+      ? 'coastal'
+      : id === 1589 || id === 1799 || id === 1381
+        ? 'dining'
+        : kind
+    switch (shapeKind) {
+      case 'dining':
+        drawInterior(this, id, col, night)
+        break
+      case 'coastal':
+        drawCoast(this, id, col, night)
+        break
+      case 'brick':
+        if (id === 1105 && col === festive.red) add(0, 0.5, 0, 1, 1, 1, '#ffffff', 'redBrick')
+        else add(0, 0.5, 0, 1, 1, 1, col, kind)
+        break
       case 'grass':
         add(0, 0.365, 0, 1, 0.73, 1, '#e0bc8d', 'loam')
         add(0, 0.855, 0, 1.006, 0.29, 1.006, col, 'grass')
@@ -232,7 +329,16 @@ export class Batch {
         add(0, 1.01, 0, 0.57, 0.012, 0.57, '#b88249')
         break
       case 'roof':
-        add(0, 0.5, 0, 1, 1, 1, col, 'tile', 0, true)
+        if (id === 457 || id === 1391) {
+          add(0, 0.58, 0, 1, 0.13, 1.14, col, 'plain', 0.54)
+          for (let i = 0; i < 4; i++) this.form('bud', i * 0.25 - 0.375, 0.265, 0.444, 0.267, 0.33, 0.21, col)
+          break
+        }
+        if (id === 455 || id === 456) {
+          add(0, 0.5, 0, 1, 1, 1, col, 'scales', 0, id === 455 ? 'hip' : 'valley')
+          break
+        }
+        add(0, 0.5, 0, 1, 1, 1, col, id === 454 ? 'scales' : 'tile', 0, true)
         if (id === 1409 || id === 1977 || icon)
           for (let i = 0; i < 4; i++)
             add(-0.43 + i * 0.25, 0.518, 0, 0.055, 0.065, 1.41, lightcol(col, 1.16), 'plain', Math.PI / 4)
@@ -256,9 +362,18 @@ export class Batch {
       case 'window':
       case 'door': {
         const door = kind === 'door',
-          frame = door ? dark : timber
+          frame = door ? dark : id === 1859 && b.tint ? col : timber
         const t = door ? 0.28 : 0.16
-        add(0, h / 2, 0, w - 0.16, h - 0.12, t, door ? col : night ? '#ffda80' : col, door ? 'wood' : lit)
+        add(
+          0,
+          h / 2,
+          0,
+          w - 0.16,
+          h - 0.12,
+          t,
+          door ? col : night ? '#ffda80' : it.color,
+          door ? 'wood' : lit,
+        )
         if (!door && !night)
           for (let j of [-1, 1]) add(-0.19, h * 0.74, j * 0.087, 0.22, 0.05, 0.016, '#e2f9ff')
         for (let a of [-1, 1]) {
@@ -267,7 +382,7 @@ export class Batch {
           if (!door) {
             add(0, h / 2, a * 0.1, 0.069, h, 0.08, frame)
             add(0, h / 2, a * 0.1, w, 0.069, 0.08, frame)
-            add(0, 0.03, a * 0.22, w, 0.1, 0.26, '#ad7041')
+            add(0, 0.03, a * 0.22, w, 0.1, 0.26, id === 1859 && b.tint ? col : '#ad7041')
           } else {
             add(0, h * 0.73, a * 0.145, 0.52, 0.49, 0.045, night ? '#ffcd65' : '#bde6e0', lit)
             add(0, h * 0.73, a * 0.177, 0.05, 0.5, 0.04, frame)
@@ -304,6 +419,27 @@ export class Batch {
               ['#20475b', '#265868', '#227472', '#398c78'][j],
               j,
             )
+            if (this.winter) {
+              // Surface snow is part of the winter example's lighting preview.
+              for (let i = 0; i < 9; i++) {
+                const dir = (i * Math.PI * 2) / 9 + j
+                const patch = hash(i + x, j + z)
+                const radius = a * s * (0.39 - patch * 0.12)
+                this.form(
+                  'bud',
+                  radius * Math.sin(dir),
+                  1.22 + j * 0.59 + patch * 0.32,
+                  radius * Math.cos(dir),
+                  a * (0.18 + 0.2 * patch),
+                  0.16,
+                  a * 0.25,
+                  '#f2f7ff',
+                  dir,
+                  0.85,
+                )
+              }
+              if (j === 3) shape('pine', 0, 3.82, 0, 0.49 * s, 0.62, 0.49 * s, '#f5fbff', j)
+            }
           }
         } else if (palm) {
           for (let i = 0; i < 10; i++) {
@@ -403,7 +539,55 @@ export class Batch {
           }
         break
       }
+      case 'vine':
+        for (let i = -4; i <= 4; i++) {
+          const y = 0.36 + i * i * 0.021
+          this.form('bud', i / 9, y, -0.44, 0.19, 0.07, 0.08, '#536334')
+          this.form(
+            'blade',
+            i / 9,
+            y + (i % 2 ? 0.07 : -0.06),
+            -0.38,
+            0.18,
+            0.32,
+            0.14,
+            i % 2 ? '#73a045' : '#338047',
+            i,
+            i % 2 ? 0.4 : 2.7,
+          )
+        }
+        break
+      case 'cake':
+        add(0, 0.035, 0, 0.88, 0.07, 0.88, '#fae7d6', 'disc')
+        add(0, 0.22, 0, 0.7, 0.37, 0.7, col, 'disc')
+        add(0, 0.25, 0, 0.71, 0.09, 0.71, '#b3e0d7', 'disc')
+        add(0, 0.43, 0, 0.72, 0.14, 0.72, '#fff0ce', 'disc')
+        for (let i = 0; i < 12; i++) {
+          const a = (Math.PI * i) / 6
+          this.form('bud', 0.29 * Math.sin(a), 0.42, 0.29 * Math.cos(a), 0.17, 0.22, 0.17, '#fff0ce')
+        }
+        for (const side of [-1, 1]) this.form('bud', 0.15 * side, 0.6, 0, 0.26, 0.29, 0.19, '#ff6679')
+        this.form('bud', 0, 0.56, 0.04, 0.17, 0.14, 0.16, '#ed445f')
+        break
+      case 'fireplace':
+        add(0, 0.96, -0.19, 1.84, 1.86, 0.52, dark)
+        for (const side of [-1, 1]) add(0.74 * side, 1, 0.04, 0.41, 1.78, 0.81, col, 'stone')
+        add(0, 1.56, 0.2, 1.86, 0.55, 0.52, col, 'stone')
+        add(0, 0.15, 0, 1.96, 0.3, 1, col, 'stone')
+        add(0, 1.91, 0, 2, 0.18, 1, timber, 'wood')
+        for (let i = -2; i <= 2; i++) {
+          const h = 0.78 - Math.abs(i) * 0.18
+          add(i * 0.18, 0.35 + h / 2, 0.22, 0.18, h, 0.16, '#ff6b27', 'lit')
+          add(i * 0.18, 0.35 + h / 4, 0.27, 0.18, h / 2, 0.14, '#ffe291', 'lit')
+          this.form('trunk', i * 0.187, 0.39, 0.34, 0.19, 0.32, 0.18, timber, 0, Math.PI / 2)
+        }
+        break
       case 'light': {
+        if (id === 2105) {
+          add(0, 0.5, -0.32, 0.57, 0.6, 0.35, night ? '#ffeaab' : '#ffe09d', lit)
+          for (const y of [0.2, 0.8]) add(0, y, -0.31, 0.63, 0.065, 0.38, col)
+          break
+        }
         const l = h - 0.64
         add(0, 0.09, 0, 0.42, 0.18, 0.42, col)
         add(0, l / 2, 0, 0.125, l, 0.125, col)
@@ -427,7 +611,10 @@ export class Batch {
           add(0, 0.61, 0, w - 0.16, 0.23, d - 0.16, '#fff2d3')
           add(0, 0.71, 0.29, w - 0.15, 0.16, d - 0.65, col)
           add(0, 0.76, -0.65, w - 0.48, 0.14, 0.43, 'white')
-        } else if (kind !== 'table') add(0, 0.73, -0.35, w - 0.1, 0.49, 0.13, col)
+        } else if (id === 466) {
+          add(0, 0.86, 0, 1.8, 0.018, 1.8, gold)
+          add(0, 0.87, 0, 1.74, 0.022, 1.74, lightcol(col, 1.3))
+        } else if (kind !== 'table' && id !== 1339) add(0, 0.73, -0.35, w - 0.1, 0.49, 0.13, col)
         break
       case 'chest':
         add(0, 0.42, 0, 0.95, 0.8, 0.86, col, 'wood')
@@ -467,7 +654,7 @@ export class Batch {
         targets.push(hit)
       })
       mesh.userData.targets = targets
-      mesh.castShadow = shadows && kind !== 'shadow'
+      mesh.castShadow = shadows && kind !== 'shadow' && kind !== 'glassPane'
       mesh.receiveShadow = kind !== 'shadow'
       if (kind === 'shadow') mesh.raycast = () => {}
       group.add(mesh)

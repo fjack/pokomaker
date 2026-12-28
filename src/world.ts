@@ -1,6 +1,9 @@
+import type { BeaconSite } from './beaconSite'
 import type { Design } from './design/data'
 import maps from './terrain.json'
 import { catalog, size } from './catalog'
+import { beacon, beaconLot, beaconPattern, compactBeacon, shore } from './beacon'
+import { giftHouse, giftPattern } from './giftHouse'
 export const names = ['干巴巴荒野', '暗沉沉海边', '凸隆隆山地', '亮晶晶空岛', '空空镇', '冒泡泡海底', '云岛']
 export { maps }
 export type Pt = { x: number; z: number }
@@ -18,6 +21,9 @@ export type Zone = Pt & { w: number; d: number; name: string }
 export type Layer = { items: Block[]; ground: Record<string, Cell> }
 export type Space = {
   design?: Design
+  winter?: boolean
+  beacon?: Pt
+  beaconSite?: BeaconSite
   initial?: InitialTerrain
   width: number
   depth: number
@@ -160,7 +166,8 @@ export function transform(items: Block[], w: number, d: number, rot: number, mir
       depth = d
     if (mirror) {
       x = w - a - x
-      r = (4 - r) % 4
+      // Diagonal corners mirror about an edge, not a face normal.
+      r = (([455, 456, 666, 2085].includes(item.id) ? 5 : 4) - r) % 4
     }
     for (let i = 0; i < rot; i++) {
       ;[x, z] = [depth - b - z, x]
@@ -197,8 +204,48 @@ export const templates = [
   { name: '河畔小屋', style: '自然田园', w: 24, d: 20, info: '木屋 · 花园 · 溪流木桥' },
   { name: '月见茶庭', style: '日式庭院', w: 28, d: 20, info: '茶屋 · 石灯 · 温泉小院' },
   { name: '晴空街角', style: '现代街区', w: 32, d: 24, info: '双层住宅 · 小店 · 喷泉广场' },
+  giftHouse,
+  beaconLot,
 ]
+export function createBeacon() {
+  const p = create(1, false, true)
+  p.name = beacon.name
+  p.demo = true
+  const s = p.spaces.world
+  s.label = '餐厅放样图 (8, 7)'
+  const x = s.origin.x - shore.u,
+    z = s.origin.z - shore.v
+  for (let u = -56; u <= 72; u++)
+    for (let v = -56; v <= 70; v++) s.base.ground[pos(x + u, z + v)] = { h: -2, id: 0 }
+  s.beacon = { x, z }
+  stampLayout(s, beacon, beaconPattern(), x + shore.left, z + shore.back, 0, false, 0)
+  return p
+}
+
+export function createGiftHouse() {
+  const p = create(4, false, true)
+  p.demo = true
+  p.name = giftHouse.name
+  const s = p.spaces.world
+  s.winter = true
+  const { x, z } = s.origin
+  s.label = '礼盒屋中心'
+  // The winter landscape beyond the lot is context, excluded from the bill.
+  for (let i = -40; i <= 40; i++)
+    for (let j = -40; j <= 40; j++) {
+      const edge = Math.max(Math.abs(i) - 14, Math.abs(j) - 9)
+      const h = Math.max(0, Math.min(5, Math.floor((edge + 1.4 * Math.sin(i / 3) + Math.cos(j / 3)) / 4)))
+      s.base.ground[pos(x + i, z + j)] = { h, id: edge > 0 ? 1136 : 1001 }
+      if (edge > 3 && (j < -7 || Math.abs(i) > 17) && hash(i, j) < 0.045)
+        s.base.items.push({ x: x + i, z: z + j, y: h, id: 1229, r: 0 })
+    }
+  s.plan.items = structuredClone(s.base.items)
+  stamp(s, templates.indexOf(giftHouse), x - 14, z - 9, 0, false)
+  return p
+}
 export function pattern(index: number) {
+  if (templates[index] === beaconLot) return compactBeacon()
+  if (templates[index] === giftHouse) return giftPattern()
   const { w, d } = templates[index],
     blocks: Block[] = [],
     tiles: Block[] = []
@@ -377,8 +424,18 @@ export function pattern(index: number) {
   return { tiles: [...new Map(tiles.map((t) => [pos(t.x, t.z), t])).values()], blocks }
 }
 export function stamp(s: Space, index: number, x: number, z: number, r: number, mirror: boolean, base = 0) {
-  const { w, d } = templates[index],
-    { tiles, blocks } = pattern(index)
+  stampLayout(s, templates[index], pattern(index), x, z, r, mirror, base)
+}
+function stampLayout(
+  s: Space,
+  { w, d }: { w: number; d: number },
+  { tiles, blocks }: { tiles: Block[]; blocks: Block[] },
+  x: number,
+  z: number,
+  r: number,
+  mirror: boolean,
+  base: number,
+) {
   for (const t of transform(tiles, w, d, r, mirror))
     s.plan.ground[pos(x + t.x, z + t.z)] = { id: t.id, h: t.y + base }
   for (const b of transform(blocks, w, d, r, mirror))

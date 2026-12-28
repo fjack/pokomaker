@@ -1,7 +1,7 @@
 {
   "name": "pokomaker",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "node server.mjs --dev",
@@ -10,7 +10,10 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "check:ui": "node scripts/smoke.mjs",
     "check:design": "node scripts/design-smoke.mjs",
-    "check:landscape": "node scripts/landscape-smoke.mjs"
+    "check:landscape": "node scripts/landscape-smoke.mjs",
+    "check:examples": "node scripts/examples-smoke.mjs",
+    "guide:beacon": "node --import tsx scripts/layer-guide.mjs examples/beacon/beacon.json examples/beacon/guide.json",
+    "guide:gift": "node --import tsx scripts/layer-guide.mjs examples/gift-house/gift-house.json"
   },
   "dependencies": {
     "@fontsource-variable/fredoka": "^5.3.1",

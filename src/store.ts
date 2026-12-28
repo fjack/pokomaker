@@ -1,3 +1,4 @@
+import { isBeaconPlot } from './beaconSite'
 import { checkDesign } from './design/data'
 import type { Project, Layer, Space } from './world'
 import { catalog } from './catalog'
@@ -48,6 +49,25 @@ function validateInitial({ initial: t, width, depth }: Space) {
   }
   return true
 }
+function validBeaconSite(s: Space, p: Project) {
+  const a = s.beaconSite
+  if (a === undefined) return true
+  if (!a || !s.initial || p.map !== 1 || s.width !== 272 || s.depth !== 272) return false
+  const validHeight = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 127
+  const cells = (data: unknown, check: (v: unknown) => boolean) =>
+    !!data && typeof data === 'object' && !Array.isArray(data) &&
+    Object.entries(data).every(([k, v]) => {
+      const [x, z] = k.split(',').map(Number)
+      return /^\d+,\d+$/.test(k) && isBeaconPlot(x, z) && k === x + ',' + z && check(v)
+    })
+  const gaps = (v: unknown) =>
+    Array.isArray(v) && v.length <= 128 && new Set(v).size === v.length && v.every(validHeight)
+  return (
+    cells(a.beds, validHeight) &&
+    (a.gaps === undefined || cells(a.gaps, gaps)) &&
+    (a.soundings === undefined || cells(a.soundings, validHeight))
+  )
+}
 export function checkProject(p: Project) {
   const n = (x: number, max = 1024) => Number.isInteger(x) && Math.abs(x) <= max
   function validate(l: Layer) {
@@ -88,7 +108,10 @@ export function checkProject(p: Project) {
       s.depth < 1 ||
       !n(s.origin.x) ||
       !n(s.origin.z) ||
+      (s.beacon !== undefined && (!s.beacon || !n(s.beacon.x) || !n(s.beacon.z))) ||
+      (s.winter !== undefined && typeof s.winter !== 'boolean') ||
       !validateInitial(s) ||
+      !validBeaconSite(s, p) ||
       !checkDesign(s) ||
       (s.initial && (s !== p.spaces.world || p.blank)) ||
       !validate(s.base) ||

@@ -1,3 +1,5 @@
+import { siteOverlay } from './siteOverlay'
+import { siteCenter, siteStart } from './beaconSite'
 import { changedChunks } from './landscape/columns'
 import { Scenery, surfaceObjects } from './landscape/scenery'
 import { swatch } from './landscape/colors'
@@ -40,6 +42,7 @@ export interface View {
   library?: Library
   clearing?: boolean
   compare?: boolean
+  grading?: boolean
 }
 export function drawMap(c: HTMLCanvasElement, v: View, mini = false) {
   const { s, map, stage, cut, roof, blank } = v,
@@ -116,6 +119,7 @@ export class Viewport {
   yaw = 0.35
   turn = -0.13
   span = 21
+  private focusHeight = 0
   flatspan = 27
   posY = 0
   params!: View
@@ -185,6 +189,9 @@ export class Viewport {
   reset(p?: Pt, full = false, rotation = 0) {
     const { s } = this.params
     p = p || (full ? { x: s.width / 2, z: s.depth / 2 } : s.origin)
+    const home =
+      !!s.beaconSite && p === s.origin && s.origin.x === siteStart.x && s.origin.z === siteStart.z && !full
+    if (home) p = siteCenter
     this.target.set(p.x + 0.5, 0, p.z + 0.5)
     this.angle = 0.375 - (rotation * Math.PI) / 2
     this.pitch = s.initial ? 0.49 : 0.515
@@ -194,10 +201,69 @@ export class Viewport {
     }
     this.span = Math.min(21, Math.max(s.width, s.depth) * 1.52)
     if (s.initial) this.span = 17.5
+    // Frame tall builds above the foundation when opening or centering a site.
+    const floor = this.cell(p.x, p.z).h
+    let height = 0
+    for (const b of this.blocks())
+      if (Math.abs(b.x - p.x) <= 12 && Math.abs(b.z - p.z) <= 12 && catalog[b.id].cat !== '自然')
+        height = Math.max(height, b.y + size(b.id)[1] - floor)
+    if (this.focusHeight && !s.initial) this.orbit.fov = 41
+    this.focusHeight = height > 11 ? height * 0.39 : 0
+    if (this.focusHeight) {
+      this.angle = 0.48 - (rotation * Math.PI) / 2
+      this.pitch = 0.345
+      this.orbit.fov = 28
+      this.span = Math.max(height * 1.64, Math.min(65, (33 * this.height) / this.width))
+    }
+    if (s.beacon && p === s.origin && this.focusHeight) {
+      this.angle = -0.56
+      this.pitch = 0.305
+      this.focusHeight = 8.5
+      this.span = Math.max(39.5, (44 * this.height) / this.width)
+    }
+    if (home) {
+      // Face west over the old quay. The front of the restaurant faces east.
+      this.angle = Math.PI / 2 - 0.55
+      this.pitch = 0.48
+      this.orbit.fov = 32
+      this.focusHeight = 7
+      this.span = Math.max(49, (48 * this.height) / this.width)
+    }
+    if (home && this.params.grading) {
+      this.target.set(37.5, 0, 118.5)
+      this.angle = Math.PI / 2
+      this.pitch = 1.51
+      this.focusHeight = 2
+      this.span = Math.max(51, (49 * this.height) / this.width)
+    }
     this.flatspan = full
       ? Math.max((s.width * this.height) / this.width, s.depth) * 1.06
-      : Math.min(32, s.depth * 1.2)
+      : home
+        ? Math.max(48, (42 * this.height) / this.width)
+        : Math.min(32, s.depth * 1.2)
     if (this.walking) this.enter()
+    this.refresh()
+  }
+  focusWork(p: Pt) {
+    this.target.set(p.x + 0.5, 0, p.z + 0.5)
+    this.angle = Math.PI / 2
+    this.pitch = 1.535
+    this.focusHeight = 0
+    this.orbit.fov = 32
+    this.span = Math.max(16, (14 * this.height) / this.width)
+    this.refresh()
+    this.cursor({ ...p, y: this.cell(p.x, p.z).h + 0.03 })
+  }
+  // Focus on a construction detail without changing the stored site origin.
+  detail(u: number, v: number, y: number, span: number, angle: number, pitch: number) {
+    const origin = this.params.s.beacon
+    if (!origin) return
+    this.target.set(origin.x + u + 0.5, 0, origin.z + v + 0.5)
+    this.focusHeight = y - this.cell(Math.floor(this.target.x), Math.floor(this.target.z)).h
+    this.span = Math.max(span, (span * 1.1 * this.height) / this.width)
+    this.angle = angle
+    this.pitch = pitch
+    this.orbit.fov = 28
     this.refresh()
   }
   enter() {
@@ -206,7 +272,7 @@ export class Viewport {
     const nearest = this.blocks().find(
       (b) =>
         catalog[b.id].kind === 'door' &&
-        Math.hypot(b.x - this.target.x, b.z - this.target.z) < 7 &&
+        Math.hypot(b.x - this.target.x, b.z - this.target.z) < (s.beacon ? 10 : 7) &&
         b.r === 0,
     )
     if (nearest) {
@@ -219,7 +285,9 @@ export class Viewport {
       this.target.x = s.origin.x + 0.5
       this.target.z = s.origin.z + 0.5
     }
-    this.yaw = 0
+    const entrance = s.beaconSite && this.blocks().find((b) => b.id === 1522 && b.r === 3)
+    if (entrance) this.target.set(entrance.x + 6.5, 0, entrance.z + 1)
+    this.yaw = entrance ? Math.PI / 2 : 0
     this.turn = 0.105
     this.posY = this.cell(Math.floor(this.target.x), Math.floor(this.target.z)).h + 1.62
     this.posY = this.foot(this.target.x, this.target.z) + 1.62
@@ -236,6 +304,7 @@ export class Viewport {
       old?.library !== p.library ||
       old?.clearing !== p.clearing ||
       old?.compare !== p.compare ||
+      old?.grading !== p.grading ||
       (s.initial && old?.mode !== p.mode) ||
       old?.stage !== p.stage ||
       old?.roof !== p.roof ||
@@ -265,12 +334,18 @@ export class Viewport {
     }
     if (!reset && mode === '漫游' && old?.mode !== '漫游') this.enter()
     this.lamps.clear()
-    if (day === 2 && !this.isFlat) {
+    if (!this.isFlat) {
       for (const b of this.blocks()
-        .filter((b) => catalog[b.id].kind === 'light')
+        .filter((b) => b.id === 1723 || ((day === 2 || s.winter) && catalog[b.id].kind === 'light'))
         .slice(0, 8)) {
-        const light = new T.PointLight(0xffad46, 10, 6, 1.6)
-        light.position.set(b.x + 0.5, b.y + size(b.id)[1] - 0.25, b.z + 0.5)
+        const hearth = b.id === 1723
+        const [w, h, d] = size(b.id, b.r)
+        const light = new T.PointLight(0xffad46, hearth ? 16 : day === 2 ? 10 : 6, 6, 1.6)
+        light.position.set(b.x + w / 2, b.y + (hearth ? 0.95 : h - 0.25), b.z + d / 2)
+        if (hearth) {
+          light.position.x += [0, -1, 0, 1][b.r]
+          light.position.z += [1, 0, -1, 0][b.r]
+        }
         this.lamps.add(light)
       }
     }
@@ -279,7 +354,7 @@ export class Viewport {
       this.image.src = s.photo.url
     }
     this.top.style.pointerEvents = this.isFlat ? 'auto' : 'none'
-    const bg = [s.initial ? '#c6e4e9' : '#a5e5ff', '#ffc3a4', '#494b8c'][day]
+    const bg = [s.winter ? '#d5e0f5' : s.initial ? '#c6e4e9' : '#a5e5ff', '#ffc3a4', '#494b8c'][day]
     const uniforms = this.dome.material.uniforms
     uniforms.horizon.value.set(bg)
     uniforms.zenith.value.set(['#47aff3', '#df8a9f', '#172253'][day])
@@ -288,28 +363,36 @@ export class Viewport {
     this.scene.background = new T.Color(bg)
     this.scene.fog = new T.Fog(bg, this.walking ? 10 : 30, this.walking ? 51 : 63)
     const { sun, sky } = this.light
-    sky.color.set(['#e6eeff', '#ffe1dc', '#b4aeff'][day])
+    sky.color.set([s.winter ? '#c6d5ff' : '#e6eeff', '#ffe1dc', '#b4aeff'][day])
     sky.intensity = [s.initial ? 1.66 : 1.84, 1.58, 1.15][day]
     sun.color.set(['#fff5dc', '#ffbc79', '#abc9ff'][day])
-    sun.intensity = [s.initial ? 1.94 : 2.36, 2.65, 0.85][day]
+    sun.intensity = [s.initial || s.winter ? 1.94 : 2.36, 2.65, 0.85][day]
     if (reset && !s.initial && old?.s.initial) this.orbit.fov = 41
-    if (reset) this.reset()
+    if (reset || !!old?.grading !== !!p.grading) this.reset()
     else this.refresh()
   }
   private buildParts() {
     release(this.parts)
     if (this.isFlat) return
     const { stage, day, s } = this.params
-    const batch = new Batch()
+    if (this.params.grading && s.beaconSite) {
+      this.parts.add(siteOverlay(s, this.params.cut))
+      this.dirty = true
+      return
+    }
+    const batch = new Batch(s.winter)
     const finishes = stage === '规划' && s.design?.finishes
     const items = finishes
       ? this.models.draw(this.parts, this.blocks(), finishes, () => this.buildParts())
       : this.blocks()
+    if (items.some((b) => b.id === 1635 || b.id === 1640))
+      batch.supports = new Map(items.map((b) => [[b.x, b.y, b.z].join(','), b.id]))
     for (const b of items) batch.draw(b, day === 2)
     batch.build(this.parts)
     this.dirty = true
   }
   blocks() {
+    if (this.params.grading) return []
     const { s, stage, cut, roof } = this.params
     return visible(s, stage).filter(
       (b) => b.y <= cut && (roof || !['roof', 'ridge'].includes(catalog[b.id].kind)),
@@ -374,7 +457,7 @@ export class Viewport {
           ? 'pond'
           : id === 1044
             ? 'paver'
-            : ['grass', 'rock', 'soil', 'brick', 'wood', 'log', 'stone'].includes(kind)
+            : ['grass', 'rock', 'soil', 'brick', 'wood', 'log', 'stone', 'cotton'].includes(kind)
               ? kind
               : 'plain'
         batch.add(x, h - (wet ? 0.5 : 0.11), z, 1, wet ? 1 : 0.22, 1, tintGround(id, i, j), tex)
@@ -470,7 +553,11 @@ export class Viewport {
     t.y =
       (s.initial
         ? this.scenery.height(Math.floor(t.x), Math.floor(t.z), Math.min(this.params.cut, elevation))
-        : elevation) + (s.initial ? 1.55 : 2.12)
+        : elevation) +
+      Math.max(
+        s.initial ? 1.55 : 2.12,
+        Math.min(this.focusHeight, this.params.cut - elevation, s.beacon ? Infinity : this.span * 0.32),
+      )
     if (this.isFlat) {
       this.paintFlat()
       this.onChange()
@@ -511,8 +598,8 @@ export class Viewport {
       const distance = span / (2 * Math.tan((this.orbit.fov * Math.PI) / 360))
       this.orbit.aspect = ratio
       if (this.scene.fog instanceof T.Fog) {
-        this.scene.fog.near = s.initial ? distance + 4 : distance * 0.94
-        this.scene.fog.far = distance + (s.initial ? 38 : 30)
+        this.scene.fog.near = s.initial ? distance + 4 : s.beacon ? distance + 8 : distance * 0.94
+        this.scene.fog.far = distance + (s.initial ? 38 : s.beacon ? 46 : 30)
       }
       this.orbit.position
         .copy(t)
@@ -727,7 +814,7 @@ export class Viewport {
       )
       this.target.x += (px - this.width / 2) * (1 / k - 1 / this.scale)
       this.target.z += (py - this.height / 2) * (1 / k - 1 / this.scale)
-    } else this.span = T.MathUtils.clamp(this.span * delta, 5, 52)
+    } else this.span = T.MathUtils.clamp(this.span * delta, 5, this.params.s.beaconSite ? 110 : 52)
     this.refresh()
   }
   move(dx: number, dy: number, pan: boolean) {

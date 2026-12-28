@@ -11,7 +11,7 @@ import {
   QrCode,
 } from 'lucide-react'
 import { nameOf, colorOf } from './world'
-import { catalog } from './catalog'
+import { catalog, paintName } from './catalog'
 import { csv, sheetCanvas, totals, delta, type Guide, type Sheet } from './book'
 
 function Page({ page }: { page: Sheet }) {
@@ -23,10 +23,11 @@ function Page({ page }: { page: Sheet }) {
     <div className="sheet">
       <img src={src} alt={page.title} />
       <div className="chips">
-        {totals(page.items).map(([id, n], i) => (
-          <span key={id}>
-            <i style={{ background: colorOf(id) }}>{i + 1}</i>
-            {nameOf(id)} × {n}
+        {totals(page.items).map(({ id, tint, count }, i) => (
+          <span key={i}>
+            <i style={{ background: tint || colorOf(id) }}>{i + 1}</i>
+            {nameOf(id)}
+            {tint && ' · ' + paintName(tint)} × {count}
           </span>
         ))}
       </div>
@@ -47,10 +48,17 @@ function Page({ page }: { page: Sheet }) {
           {page.items.map((b, i) => (
             <div key={i}>
               <span>
-                {nameOf(b.id)} {b.tint && <i style={{ background: b.tint }} />}
+                {nameOf(b.id)}{' '}
+                {b.tint && (
+                  <>
+                    <i style={{ background: b.tint }} />
+                    {paintName(b.tint)}
+                  </>
+                )}
               </span>
               <span>
-                {delta(b.x - page.origin.x, b.z - page.origin.z)} · {page.vertical || 'Y'} {b.y} · {'南西北东'[b.r]}
+                {delta(b.x - page.origin.x, b.z - page.origin.z)} · {page.vertical || 'Y'} {b.y} ·{' '}
+                {'南西北东'[b.r]}
               </span>
             </div>
           ))}
@@ -115,6 +123,14 @@ export function Handbook({
       {tab === 0 && (
         <>
           <div className="hint">
+            {g.earthwork && (
+              <div>
+                西岸码头估算 · 填海 {g.earthwork.totals.sea.quantity} 块，陆地垫高{' '}
+                {g.earthwork.totals.raise.quantity} 块， 开挖 {g.earthwork.totals.dig.quantity} 块，拆旧屋{' '}
+                {g.earthwork.totals.wall.quantity} 块。 另有 {g.earthwork.totals.unknown.area}{' '}
+                格待测。备料只计未实测格的表层，填方含表层，请勿重复相加。
+              </div>
+            )}
             已核实挖方 {g.dig} 格，填方 {g.fill} 格。
             {g.unverified > 0 && (
               <>
@@ -164,6 +180,14 @@ export function Handbook({
                     {nameOf(b.id)}
                     {catalog[b.id].proxy && ' (单格占位，待核)'}
                     {catalog[b.id].cat === '壁纸' ? ' (壁纸)' : ''}
+                    {Object.entries(g.colors[b.id] || {}).map(([color, n]) => (
+                      <div key={color}>
+                        <small>
+                          <i style={{ background: color }} />
+                          {paintName(color)} × {n}
+                        </small>
+                      </div>
+                    ))}
                   </td>
                   <td>{b.count}</td>
                   <td>{field(String(b.id))}</td>
@@ -193,7 +217,9 @@ export function Handbook({
             <>
               <h3>规划标记 · {g.notes.length} 条待核</h3>
               <small>分层标记按顶面标高列出。标记本身不计入实测挖填与备料。CSV 含全部记录。</small>
-              {g.notes.slice(0, 100).map((t, i) => <p key={i}>{t}</p>)}
+              {g.notes.slice(0, 100).map((t, i) => (
+                <p key={i}>{t}</p>
+              ))}
               {g.notes.length > 100 && <p>仅展示前 100 条，请导出 CSV 查看其余记录。</p>}
             </>
           )}

@@ -1,5 +1,6 @@
+import { onSite, siteWork, works, summarizeSite, workLabels, type WorkKind } from './beaconSite'
 import { planningNotes } from './design/notes'
-import { catalog, size } from './catalog'
+import { catalog, paintName, size } from './catalog'
 import {
   get,
   inBounds,
@@ -44,6 +45,7 @@ const phases = ['场地与拆除', '地基与铺装', '墙体与楼梯', '屋顶
 const blockKey = (b: Block) => [b.x, b.y, b.z, b.id, b.r, b.tint || ''].join(',')
 export function book(p: Project) {
   const count: Record<number, number> = {},
+    colors: Record<number, Record<string, number>> = {},
     remove: Record<number, number> = {},
     sheets: Record<string, Sheet> = {},
     issues: Note[] = []
@@ -89,6 +91,8 @@ export function book(p: Project) {
         add(b, 0)
       }
     const unchecked = new Set<string>()
+    let missingSite = 0
+    let firstMissing: Pt | undefined
     for (const [k, a] of Object.entries(s.plan.ground)) {
       const [x, z] = k.split(',').map(Number),
         b = ref(x, z)
@@ -96,7 +100,14 @@ export function book(p: Project) {
       const verified = map === -1 || b.check
       if (!verified) {
         unchecked.add(k)
-        if (!b.missing) pending += Math.abs(a.h - b.h)
+        if (onSite(s, x, z)) {
+          const amount = siteWork(s, x, z).amount
+          if (amount !== undefined) pending += Math.abs(amount)
+          else {
+            missingSite++
+            firstMissing ??= { x, z }
+          }
+        } else if (!b.missing) pending += Math.abs(a.h - b.h)
         else warn({ x, z }, '缺少初始高程，请实测')
       } else {
         dig += Math.max(0, b.h - a.h)
@@ -111,6 +122,7 @@ export function book(p: Project) {
         for (let j = 1; j <= n; j++) add({ x, z, id: a.id, y: a.h - j, r: 0 }, 1)
       }
     }
+    if (firstMissing) warn(firstMissing, '原址有 ' + missingSite + ' 格缺少地表或海床标高，详见「填挖图」')
     const occupancy = new Map<string, Block[]>(),
       roads = new Map<string, Pt>()
     const at = (x: number, z: number) => occupancy.get(pos(x, z)) || []
@@ -135,6 +147,10 @@ export function book(p: Project) {
       if (!changed) continue
       const it = catalog[b.id]
       inc(b.id)
+      if (b.tint) {
+        const group = (colors[b.id] ??= {})
+        group[b.tint] = (group[b.tint] ?? 0) + 1
+      }
       add(
         b,
         it.cat === '自然' || it.cat === '家具' || it.cat === '壁纸'
@@ -225,6 +241,8 @@ export function book(p: Project) {
     })
   return {
     ...account(count, p.stock),
+    earthwork: p.spaces.world.beaconSite ? summarizeSite(works(p.spaces.world)) : undefined,
+    colors,
     notes: Object.entries(p.spaces).flatMap(([room, s]) => planningNotes(s, room)),
     remove,
     pages,
@@ -246,10 +264,16 @@ export type Guide = ReturnType<typeof book> & {
 export const delta = (x: number, z: number) =>
   (x === 0 ? '' : (x > 0 ? '东' : '西') + Math.abs(x) + ' 格 ') +
     (z === 0 ? '' : (z > 0 ? '南' : '北') + Math.abs(z) + ' 格') || '原点'
+const variant = (b: Pick<Block, 'id' | 'tint'>) => b.id + (b.tint || '')
 export function totals(items: Block[]) {
-  const result: Record<string, number> = {}
-  for (const b of items) result[b.id] = (result[b.id] || 0) + 1
-  return Object.entries(result).map(([k, n]) => [+k, n])
+  const groups = new Map<string, { id: number; tint?: string; count: number }>()
+  for (const b of items) {
+    const key = variant(b)
+    const group = groups.get(key)
+    if (group) group.count++
+    else groups.set(key, { id: b.id, tint: b.tint, count: 1 })
+  }
+  return [...groups.values()].sort((a, b) => a.id - b.id)
 }
 export function sheetCanvas(page: Sheet, legend = false) {
   const c = document.createElement('canvas'),
@@ -268,7 +292,8 @@ export function sheetCanvas(page: Sheet, legend = false) {
   }
   const k = Math.max(3, Math.min(54, Math.floor(2400 / Math.max(r - x, t - z))))
   c.width = Math.max(720, (r - x) * k + 140)
-  c.height = (t - z) * k + 168 + (legend ? 32 * Math.ceil(totals(items).length / 3) + 45 : 0)
+  const entries = totals(items)
+  c.height = (t - z) * k + 168 + (legend ? 32 * Math.ceil(entries.length / 3) + 45 : 0)
   g.fillStyle = '#fff'
   g.fillRect(0, 0, c.width, c.height)
   g.fillStyle = '#25443e'
@@ -286,7 +311,7 @@ export function sheetCanvas(page: Sheet, legend = false) {
     76,
   )
   g.translate(70, 125)
-  const labels = totals(items).map(([i]) => i)
+  const labels = new Map(entries.map((b, i) => [variant(b), i + 1]))
   for (const b of items) {
     const [w, , d] = catalog[b.id] ? size(b.id, b.r) : [1, 1, 1]
     const a = (b.x - x) * k,
@@ -297,8 +322,8 @@ export function sheetCanvas(page: Sheet, legend = false) {
       g.textAlign = 'center'
       g.font = 'bold ' + Math.min(18, k * 0.47) + 'px sans-serif'
       const txt =
-        String(labels.indexOf(b.id) + 1) +
-        (catalog[b.id]?.cat === '建筑' || catalog[b.id]?.kit ? '↓←↑→'[b.r] : '')
+        String(labels.get(variant(b))) +
+        (['建筑', '家具', '套组'].includes(catalog[b.id]?.cat) ? '↓←↑→'[b.r] : '')
       g.lineWidth = 3
       g.strokeStyle = '#ffffffb8'
       g.strokeText(txt, a + (w * k) / 2, v + (d * k) / 2 + 5)
@@ -330,13 +355,14 @@ export function sheetCanvas(page: Sheet, legend = false) {
     g.resetTransform()
     g.textAlign = 'left'
     g.font = '18px sans-serif'
-    totals(items).forEach(([id, n], i) => {
+    entries.forEach(({ id, tint, count }, i) => {
       const a = 35 + ((i % 3) * (c.width - 60)) / 3,
         v = (t - z) * k + 194 + 32 * Math.floor(i / 3)
-      g.fillStyle = colorOf(id)
+      g.fillStyle = tint || colorOf(id)
       g.fillRect(a, v - 16, 18, 18)
       g.fillStyle = '#253c36'
-      g.fillText(i + 1 + '. ' + nameOf(id) + ' × ' + n, a + 25, v, (c.width - 75) / 3 - 24)
+      const text = nameOf(id) + (tint ? ' · ' + paintName(tint) : '')
+      g.fillText(i + 1 + '. ' + text + ' × ' + count, a + 25, v, (c.width - 75) / 3 - 24)
     })
   }
   return c
@@ -350,7 +376,18 @@ export function save(name: string, content: string | Blob, type = 'application/j
 }
 export function csv(g: Guide) {
   const rows = [
-    ['物品编号', '名称', '类型', '计划', '已有', '缺口', '制作批数', '配方（每批）', '特长与工期'],
+    [
+      '物品编号',
+      '名称',
+      '类型',
+      '计划',
+      '已有',
+      '缺口',
+      '制作批数',
+      '配方（每批）',
+      '特长与工期',
+      '其中需染色',
+    ],
     ...g.bill.map((b) => {
       const it = catalog[b.id]
       return [
@@ -365,6 +402,9 @@ export function csv(g: Guide) {
           .map(([k, v]) => k + '×' + v)
           .join(' / '),
         it.kit || '',
+        Object.entries(g.colors[b.id] || {})
+          .map(([color, n]) => paintName(color) + '×' + n)
+          .join(' / '),
       ]
     }),
     [],
@@ -374,6 +414,17 @@ export function csv(g: Guide) {
     ['场地', '挖方', '填方', '待测高差'],
     ['格', g.dig, g.fill, g.pending],
     [],
+    ...(g.earthwork
+      ? [
+          ['西岸码头初始图估算', '平面格数', '方块数'],
+          ...Object.entries(g.earthwork.totals).map(([kind, t]) => [
+            workLabels[kind as WorkKind],
+            t.area,
+            kind === 'unknown' ? '' : t.quantity,
+          ]),
+          [],
+        ]
+      : []),
     ['拆除物', '个数'],
     ...Object.entries(g.remove).map(([k, v]) => [nameOf(+k), v]),
     [],

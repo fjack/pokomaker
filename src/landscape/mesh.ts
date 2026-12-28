@@ -103,7 +103,9 @@ export function buildTerrain(
     solid = new Faces(),
     water = new Faces(),
     lines: number[] = [],
-    foam: number[] = []
+    foam: number[] = [],
+    missing: number[] = [],
+    hatch: number[] = []
   const materials = new Map<number, { wet: boolean; top: Face; side: Face }>()
   function material(key: number) {
     let cached = materials.get(key)
@@ -122,7 +124,16 @@ export function buildTerrain(
   for (let x = cx * 16; x < cx * 16 + 16; x++)
     for (let z = cz * 16; z < cz * 16 + 16; z++) {
       const col = cols.at(x, z)
-      if (!col || col.low === col.high) continue
+      if (!col || col.low === col.high) {
+        // The western open sea is absent from the fixed map. A hatched
+        // backdrop has no hit target, depth reading or bill of materials.
+        if (cols.s.beaconSite && col && x >= 7 && x < 38 && z >= 49 && z < 190 && cols.cut >= 32) {
+          const h = 30.96
+          missing.push(x, h, z, x, h, z + 1, x + 1, h, z + 1, x, h, z, x + 1, h, z + 1, x + 1, h, z)
+          if ((x + z) % 2 === 0) hatch.push(x, h + 0.01, z + 1, x + 1, h + 0.01, z)
+        }
+        continue
+      }
       const { data, low, high } = col
       const neighbors = axes.map(([dx, dz]) => cols.at(x + dx, z + dz)?.data ?? empty)
       const tint = 0.936 + 0.105 * hash(x, z)
@@ -193,6 +204,20 @@ export function buildTerrain(
         }
       }
     }
+  if (missing.length) {
+    const mesh = new T.Mesh(
+      new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(missing, 3)),
+      new T.MeshBasicMaterial({ color: 0x9bcbd2 }),
+    )
+    mesh.raycast = () => {}
+    g.add(mesh)
+    const lines = new T.LineSegments(
+      new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(hatch, 3)),
+      new T.LineBasicMaterial({ color: 0x719ca8, transparent: true, opacity: 0.52 }),
+    )
+    lines.raycast = () => {}
+    g.add(lines)
+  }
   solid.build(g, atlas)
   water.build(g, atlas, true)
   for (const coords of [lines, foam])

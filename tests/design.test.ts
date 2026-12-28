@@ -253,7 +253,10 @@ test('style previews are non-mutating, retain heights and skip protected items',
 test('backup validation and handbook distinguish markers from confirmed quantities and keep media local', () => {
   const p = create(0),
     s = p.spaces.world
-  assert.equal(list.filter((i) => i.proxy).length, 305)
+  assert.equal(new Set(list.map(i => i.id)).size, list.length)
+  assert.ok(list.some(i => i.proxy))
+  for (const id of [1378, 1379, 1381, 1302, 1635, 1849]) assert.ok(catalog[id] && !catalog[id].proxy)
+  assert.ok(list.filter(i => i.proxy).every(i => !i.needs && !i.yield))
   assert.ok(Object.keys(suggestions).every((i) => catalog[+i]))
   checkProject(p)
   s.design = {

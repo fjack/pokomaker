@@ -1,0 +1,418 @@
+.scenes.siteViews .siteOpen {
+  background: #155e5b;
+  color: #fff;
+  gap: 4px;
+}
+.siteLegend {
+  display: flex;
+  position: absolute;
+  top: 119px;
+  left: 20px;
+  gap: 11px;
+  padding: 10px 12px;
+  font-size: 12px;
+  flex-wrap: wrap;
+  max-width: calc(100% - 72px);
+  color: #284740;
+}
+.siteLegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.siteLegend i,
+.quayKey i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  display: inline-block;
+  box-shadow: inset 0 0 0 1px #25323f18;
+}
+.siteLegend b {
+  font-size: 11px;
+  color: #267161;
+}
+.quayPanel {
+  width: min(96vw, 1130px, calc(100dvh + 310px));
+  height: min(96dvh, 940px);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-radius: 21px;
+  overflow: hidden;
+  color: #193d3d;
+  box-shadow: 0 18px 70px #12333544;
+  font-variant-numeric: tabular-nums;
+}
+.quayPanel header {
+  display: flex;
+  flex-shrink: 0;
+  gap: 16px;
+  align-items: center;
+  padding: 14px 18px 13px 24px;
+  border-bottom: 1px solid #deebe8;
+}
+.quayPanel header > div:first-child {
+  flex: 1;
+}
+.quayPanel h2 {
+  font-size: 19px;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  margin: 0 0 3px;
+}
+.quayPanel small,
+.quayHead span,
+.quayCaption,
+.quayNote {
+  font-size: 12px;
+  color: #546c70;
+}
+.quayPanel button {
+  font-size: 13px;
+  color: #235c57;
+  border-radius: 7px;
+  padding: 7px 11px;
+}
+.quayPanel button:hover {
+  background: #dcebe6;
+}
+.quayPanel button:focus-visible {
+  outline: 2px solid #227888;
+}
+.quayPanel button[aria-pressed='true'] {
+  color: white;
+  background: #176657;
+}
+.quayPanel .quayExport {
+  background: #e2f4ed;
+  gap: 4px;
+}
+.quayPanel .quayClose {
+  padding: 6px;
+}
+.quayModes {
+  display: inline-flex;
+  background: #edf3f1;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+}
+.quayLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 323px;
+  min-height: 0;
+  flex: 1;
+}
+.quayPlan {
+  background: #f7faf9;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 12px 13px;
+  gap: 6px;
+  min-height: 0;
+}
+.quayTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.quayTools .quayModes {
+  background: #dfece8;
+}
+.quayTools button {
+  font-size: 12px;
+  padding: 5px 10px;
+}
+.quayMap {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  grid-template-columns: 100%;
+  grid-template-rows: 100%;
+}
+.quayGrid {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  user-select: none;
+  touch-action: manipulation;
+  display: block;
+}
+.quayGrid [data-cell]:hover > rect {
+  stroke: #162e35;
+  stroke-width: 2.5;
+}
+.quayCaption {
+  text-align: center;
+  line-height: 1.6;
+}
+.quayDesk {
+  padding: 17px 19px;
+  overflow: auto;
+  border-left: 1px solid #deebe8;
+}
+.quayHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  height: 24px;
+}
+.quayHead > b {
+  font-size: 16px;
+}
+.quayHead button {
+  padding: 3px 0;
+  font-size: 12px;
+}
+.quayKey button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 14px auto 1fr 1fr;
+  align-items: center;
+  justify-items: start;
+  gap: 7px;
+  border-radius: 0;
+  padding: 7px 6px;
+  border-bottom: 1px solid #e8eeec;
+  color: #29474d;
+}
+.quayKey button[aria-pressed='true'] {
+  color: #214241;
+  background: #e7f2f1;
+  border-radius: 5px;
+}
+.quayKey button b,
+.quayKey button strong {
+  justify-self: end;
+}
+.quayKey button b {
+  font-weight: 600;
+  color: #63777b;
+}
+.quayDesk p,
+.quayNote {
+  color: #546c70;
+  line-height: 1.6;
+  margin: 9px 0 12px;
+  font-size: 12.5px;
+}
+.quayLinks {
+  display: flex;
+  justify-content: space-between;
+  gap: 3px;
+  margin: 10px 0 8px;
+}
+.quayLinks button {
+  background: #eef5f2;
+  font-size: 12px;
+  padding: 6px 7px;
+}
+.quayRead {
+  display: grid;
+  gap: 6px;
+  background: #eff6f6;
+  padding: 13px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.quayRead > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.quayRead strong {
+  font-size: 16px;
+}
+.quayRead b {
+  color: #17665d;
+}
+.quayMeasure {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.quayMeasure input {
+  width: 66px;
+  height: 30px;
+  font-size: 13px;
+  border-radius: 5px;
+  background: white;
+  padding: 4px 5px;
+}
+.quayMeasure button {
+  background: #146355;
+  color: white;
+  font-size: 12px;
+  padding: 6px;
+}
+.quayMeasure button:hover {
+  background: #174d45;
+}
+.quayMeasure button:disabled {
+  opacity: 0.45;
+}
+@media (max-width: 1100px) {
+  .siteLegend {
+    left: 12px;
+    gap: 7px;
+    max-width: calc(100% - 170px);
+  }
+  .scenes.siteViews button {
+    padding: 6px 7px;
+  }
+}
+@media (max-height: 760px) {
+  .quayDesk {
+    padding: 10px 17px;
+  }
+  .quayKey button {
+    padding: 5px 6px;
+  }
+  .quayNote {
+    margin: 7px 0 0;
+  }
+  .quayPlan {
+    padding: 8px;
+    gap: 3px;
+  }
+}
+@media (max-width: 800px) {
+  .quayPanel {
+    width: 98vw;
+    height: 98dvh;
+    border-radius: 15px;
+  }
+  .quayLayout {
+    display: block;
+    overflow-y: auto;
+  }
+  .quayPanel header {
+    padding: 10px 13px 6px;
+    flex-wrap: wrap;
+    gap: 5px 8px;
+  }
+  .quayPanel h2 {
+    font-size: 16px;
+  }
+  .quayPanel header > .quayModes {
+    order: 10;
+    width: 100%;
+  }
+  .quayPanel header > .quayModes button {
+    flex: 1;
+    padding: 5px 12px;
+  }
+  .quayPlan {
+    padding: 6px;
+  }
+  .quayMap {
+    display: block;
+    flex: 0 0 auto;
+  }
+  .quayGrid {
+    width: 100%;
+    max-height: none;
+  }
+  .quayDesk {
+    border: none;
+    border-top: 1px solid #deebe8;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+  }
+  .quayDesk .quayLinks {
+    order: -2;
+    margin: 0 0 8px;
+  }
+  .quayDesk .quayRead {
+    order: -1;
+    margin-bottom: 12px;
+  }
+  .quayRead {
+    gap: 3px;
+    padding: 9px 12px;
+  }
+  .quayTools button {
+    font-size: 11.5px;
+    padding: 6px;
+  }
+  .quayCaption {
+    font-size: 11px;
+  }
+}
+@media (max-width: 760px) {
+  .scenes.siteViews {
+    max-width: calc(100% - 20px);
+    overflow: auto;
+  }
+  .scenes.siteViews button {
+    font-size: 11px;
+    padding: 6px 5px;
+  }
+  .scenes.siteViews .siteOpen {
+    order: -1;
+  }
+  .siteLegend {
+    top: 149px;
+    left: 10px;
+    font-size: 11px;
+    max-width: calc(100% - 73px);
+    gap: 4px 9px;
+    justify-content: flex-start;
+    padding: 6px 8px;
+  }
+}
+.quayTrial {
+  background: #e0f0f3;
+  color: #1c4862;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.quayTrial label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 220px;
+  flex: 1;
+}
+.quayTrial input {
+  accent-color: #23729e;
+  flex: 1;
+  min-width: 70px;
+  max-width: 195px;
+  margin: 0 0 0 8px;
+}
+@media (max-width: 870px) {
+  .quayTrial {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .quayPanel header > .quayModes button {
+    padding: 6px 5px;
+  }
+}
+.quayRead .quayLocate {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 5px 7px;
+  font-size: 12px;
+  font-weight: bold;
+  background: #d9eae7;
+  white-space: nowrap;
+}

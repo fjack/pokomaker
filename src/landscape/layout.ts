@@ -1,6 +1,7 @@
 import { footprint, isCenter, objectKey, inArea, type Original } from '../design/data'
 import { get, pos, visible, type Space, type Stage, type Zone } from '../world'
 import { size } from '../catalog'
+import { onSite, siteWork } from '../beaconSite'
 import { account } from '../book'
 
 export function fixed(o: Original) {
@@ -73,13 +74,15 @@ export function estimate(s: Space, map: number, a: Zone, all?: Original[]) {
     const [x, z] = k.split(',').map(Number)
     if (!inArea({ x, z }, a)) continue
     const prev = get(s, map, x, z, '现状')
-    if (prev.missing) {
+    const delta =
+      onSite(s, x, z) && !prev.check ? siteWork(s, x, z).amount : prev.missing ? undefined : b.h - prev.h
+    if (delta === undefined) {
       unknown++
       continue
     }
-    if (prev.h !== b.h || prev.id !== b.id) inc(b.id, Math.max(1, b.h - prev.h))
-    dig += Math.max(0, prev.h - b.h)
-    fill += Math.max(0, b.h - prev.h)
+    if (delta || prev.id !== b.id) inc(b.id, Math.max(1, delta))
+    dig += Math.max(0, -delta)
+    fill += Math.max(0, delta)
   }
   const flags = s.design?.flags?.filter((o) => inArea(o, a)) ?? []
   const count = all?.filter((o) => inArea(o, a)).length

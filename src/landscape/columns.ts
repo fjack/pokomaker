@@ -1,3 +1,4 @@
+import { onSite } from '../beaconSite'
 import { get, inBounds, pos, type Space, type Stage } from '../world'
 import type { Volume, Voxel } from '../design/data'
 
@@ -46,7 +47,18 @@ export class Columns {
       data.fill(raw || authored(source.id), offset + Math.min(source.h - 1, 0), offset + source.h)
     }
     if (edit) {
-      const start = source.missing ? edit.h - 1 : Math.min(source.h, edit.h - 1)
+      // At the quay the reference top may be sea water. Extend planned fill
+      // down to the solid bed. No guessed submerged depth in missing columns.
+      const planSite = stage === '规划' && onSite(s, x, z) ? s.beaconSite : undefined
+      const bed = planSite?.soundings?.[pos(x, z)] ?? planSite?.beds[pos(x, z)]
+      const start =
+        bed !== undefined
+          ? Math.min(bed, edit.h - 1)
+          : source.missing
+            ? planSite
+              ? Math.min(31, edit.h - 1)
+              : edit.h - 1
+            : Math.min(source.h, edit.h - 1)
       data.fill(0, offset + edit.h)
       data.fill(authored(edit.id), Math.max(0, offset + start), offset + edit.h)
       // Height-only changes retain the exact top material even when several
@@ -94,6 +106,8 @@ export function changedChunks(prev: Space, from: Stage, next: Space, to: Stage) 
     for (const layer of stage === '现状' ? [s.base] : [s.base, s.plan]) {
       for (const [k, v] of Object.entries(layer.ground)) result.set(k, [v.id, v.h, v.sourceName].join(','))
     }
+    if (stage === '规划')
+      for (const [k, h] of Object.entries(s.beaconSite?.soundings ?? {})) result.set(k + ',bed', String(h))
     if (stage === '规划')
       for (const o of s.design?.voxels ?? []) result.set([o.x, o.z, o.y].join(','), String(o.id))
     return result

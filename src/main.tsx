@@ -1,6 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Lens } from './Lens'
+import { loadBeaconSite } from './loadBeaconSite'
+import { onSite, siteWork, siteKey, siteInks, workLabels, workKinds } from './beaconSite'
+import { SitePanel } from './SitePanel'
 import { TerrainPicker } from './TerrainPicker'
 import {
   Camera,
@@ -67,6 +70,8 @@ import {
   names,
   space,
   create,
+  createGiftHouse,
+  createBeacon,
   uid,
   visible,
   switchBaseline,
@@ -88,6 +93,7 @@ import { Workbench, type Tab } from './design/Workbench'
 import { mid } from './design/Map'
 import { useLandscape } from './landscape/source'
 import { estimate } from './landscape/layout'
+import { footprint as siteFootprint } from './design/siting'
 import { candidates } from './landscape/objects'
 import { checkDesign, flagObjects, footprint, objectKey, protectedAt, type Library } from './design/data'
 
@@ -119,6 +125,7 @@ type Dialog =
   | '帮助'
   | '保存蓝图'
   | '规划助手'
+  | '填挖图'
 const tips: Record<Tool, string> = {
   选择: '点选物件或地块',
   放置: '单击放置 · R 旋转',
@@ -202,17 +209,44 @@ function TileMap({ map }: { map: number }) {
   }, [map])
   return <canvas ref={ref} />
 }
+const requested = new URL(location.href)
+const requestSite = requested.searchParams.get('example') === 'beacon-site'
+const requestWorks = requestSite && requested.searchParams.get('view') === 'works'
+const requestGrade = requestSite && requested.searchParams.get('view') === 'grade'
+function initialProject(projects: Project[]) {
+  const url = new URL(location.href)
+  const example = url.searchParams.get('example')
+  if (requestSite) {
+    url.searchParams.delete('example')
+    url.searchParams.delete('view')
+    history.replaceState(null, '', url)
+    return projects.find((p) => p.key === siteKey)!
+  }
+  if (example === 'gift' || example === 'beacon') {
+    url.searchParams.delete('example')
+    history.replaceState(null, '', url)
+    const key = example === 'beacon' ? 'beacon-restaurant' : 'gift-house'
+    return (
+      projects.find((p) => p.key === key) ?? {
+        ...(example === 'beacon' ? createBeacon() : createGiftHouse()),
+        key,
+      }
+    )
+  }
+  return projects.find((p) => p.key === localStorage.lastProject) || projects[0] || create(0, true)
+}
 function App({ initial }: { initial: Project[] }) {
   const [all, setAll] = useState(initial),
-    [p, setP] = useState(
-      () => initial.find((p) => p.key === localStorage.lastProject) || initial[0] || create(0, true),
-    )
+    [p, setP] = useState(() => initialProject(initial))
   const [room, setRoom] = useState('world'),
     inside = room !== 'world' && !!p.spaces[room],
     s = p.spaces[room] || p.spaces.world,
     map = inside ? -1 : p.map,
     vertical = s.initial ? 'Z' : 'Y'
   const source = useLandscape(s, map, p.key)
+  const [grading, setGrading] = useState(requestGrade)
+  const [pickedSite, setPickedSite] = useState<Pt>()
+  const [loadingSite, setLoadingSite] = useState(false)
   const [clearing, setClearing] = useState(false),
     [compare, setCompare] = useState(false)
   const [stage, changeStage] = useState<Stage>('规划'),
@@ -228,6 +262,7 @@ function App({ initial }: { initial: Project[] }) {
     [mirror, setMirror] = useState(false),
     [tint, setTint] = useState('')
   function setStage(value: Stage) {
+    setGrading(false)
     setClearing(false)
     setCompare(false)
     changeStage(value)
@@ -243,7 +278,7 @@ function App({ initial }: { initial: Project[] }) {
       })
       .catch(() => {})
   }, [])
-  const [drawer, setDrawer] = useState<Dialog>(''),
+  const [drawer, setDrawer] = useState<Dialog>(requestWorks ? '填挖图' : ''),
     [panel, setPanel] = useState(() => window.innerWidth > 760),
     [menu, setMenu] = useState(''),
     [q, setQ] = useState(''),
@@ -321,7 +356,10 @@ function App({ initial }: { initial: Project[] }) {
     setTool(t)
     if (t === '蓝图') setDrawer('蓝图')
     if (t === '框选' || t === '测距') setMode('俯视图')
-    if (t !== '选择') setCompare(false)
+    if (t !== '选择') {
+      setCompare(false)
+      setGrading(false)
+    }
     if (stage === '初始' && t !== '选择' && t !== '测距') setStage('规划')
     if (t === '地形' && terrain.startsWith('实测') && !base) setTerrain('抬高')
   }
@@ -367,6 +405,33 @@ function App({ initial }: { initial: Project[] }) {
     setMode(three ? '3D 建造' : '俯视图')
     if (!three) requestAnimationFrame(() => engine.current?.reset(undefined, true))
   }
+  async function newBeaconSite() {
+    setLoadingSite(true)
+    try {
+      const built = await loadBeaconSite()
+      openProject(built)
+    } catch (e) {
+      note(e instanceof Error ? e.message : '请检查两份暗沉沉海边初始地图')
+    } finally {
+      setLoadingSite(false)
+    }
+  }
+  function seeWorks(point?: Pt) {
+    setPickedSite(point)
+    dialog('填挖图')
+  }
+  function previewWorks(pt?: Pt) {
+    dialog('')
+    choose('选择')
+    setStage('规划')
+    setMode('3D 建造')
+    setCut(128)
+    setGrading(true)
+    requestAnimationFrame(() => {
+      if (pt) engine.current?.focusWork(pt)
+      else engine.current?.reset()
+    })
+  }
   function switchMap(i: number) {
     openProject(i === p.map ? p : all.find((x) => x.map === i && !x.blank) || create(i))
   }
@@ -378,6 +443,7 @@ function App({ initial }: { initial: Project[] }) {
   function view(m: Mode) {
     if (!engine.current?.renderer && m !== '俯视图') return note('浏览器未提供 WebGL 2，请开启硬件加速后重试')
     setMode(m)
+    setGrading(false)
     setCompare(false)
     clear()
     setMenu('')
@@ -402,6 +468,8 @@ function App({ initial }: { initial: Project[] }) {
     observer.observe(canvas.current!)
     if (!e.renderer) {
       setMode('俯视图')
+      setGrading(false)
+      if (requestGrade) dialog('填挖图')
       note('当前浏览器未提供 WebGL 2，已启用平面编辑')
     }
     return () => {
@@ -444,13 +512,14 @@ function App({ initial }: { initial: Project[] }) {
         source,
         library,
         clearing,
+        grading,
         compare: compare && mode === '3D 建造',
       },
       key !== lastKey.current,
     )
     lastKey.current = key
     if (mini.current) drawMap(mini.current, e.params, true)
-  }, [p.key, room, s, stage, mode, grid, cut, roof, day, source, library, clearing, compare])
+  }, [p.key, room, s, stage, mode, grid, cut, roof, day, source, library, clearing, grading, compare])
   useEffect(() => {
     localStorage.lastProject = p.key
     let alive = true
@@ -590,6 +659,7 @@ function App({ initial }: { initial: Project[] }) {
       return
     }
     if (compare) return
+    if (grading) return onSite(s, x, z) ? seeWorks({ x, z }) : note('这格在规划范围外，保留初始地形')
     if (!erase && tool === '选择') {
       setSelected(h)
       setMenu('')
@@ -637,6 +707,8 @@ function App({ initial }: { initial: Project[] }) {
       const w = rotation % 2 ? tmp.d : tmp.w,
         d = rotation % 2 ? tmp.w : tmp.d
       if (!inBounds(s, x + w - 1, z + d - 1)) return note('地块太小，向地图中心移动')
+      if (cell(x, z).h + siteFootprint(blue, rotation, mirror).max > 128)
+        return note('蓝图顶部超出规划高度，请换一处较低的地块')
       for (let i = x; i < x + w; i++)
         for (let j = z; j < z + d; j++) {
           if (protectedCells.has(pos(i, j))) return note('蓝图区域有保留物件')
@@ -654,7 +726,9 @@ function App({ initial }: { initial: Project[] }) {
       edit((a) => stamp(a, blue, x, z, rotation, mirror, cell(x, z).h))
       choose('选择')
       setMode('3D 建造')
-      requestAnimationFrame(() => e.reset({ x: x + Math.floor(w / 2), z: z + Math.floor(d / 2) }))
+      requestAnimationFrame(() =>
+        e.reset({ x: x + Math.floor(w / 2), z: z + Math.floor(d / 2) }, false, rotation),
+      )
       note('已放置 ' + tmp.name)
       return
     }
@@ -829,6 +903,11 @@ function App({ initial }: { initial: Project[] }) {
       const h = locate(e)
       if (!h) return v.cursor()
       if (coords.current) coords.current.textContent = coordinates(h.x, h.z, h.y, !!h.b)
+      if (grading && coords.current && onSite(s, h.x, h.z)) {
+        const a = siteWork(s, h.x, h.z)
+        coords.current.textContent +=
+          '　' + workLabels[a.kind] + (a.amount ? ' ' + Math.abs(a.amount) + ' 块' : '')
+      }
       if (tool === '地形') {
         const r = (radius - 1) / 2
         v.cursor({ ...h, x: h.x - r, z: h.z - r }, radius, radius)
@@ -975,6 +1054,14 @@ function App({ initial }: { initial: Project[] }) {
       onChange={(e) => set(Math.max(-127, Math.min(127, Math.round(+e.target.value))))}
     />
   )
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 760px)')
+    const collapse = () => {
+      if (narrow.matches) setPanel(false)
+    }
+    narrow.addEventListener('change', collapse)
+    return () => narrow.removeEventListener('change', collapse)
+  }, [])
   const sidebar = panel && mode !== '漫游'
   const sharedPrint = drawer === '施工手册' || drawer === '分享'
 
@@ -1181,8 +1268,37 @@ function App({ initial }: { initial: Project[] }) {
                 <span>规划助手</span>
               </button>
             </div>
+            {s.beacon && !menu && !selected && mode === '3D 建造' && stage === '规划' && (
+              <div className="scenes glass" aria-label="灯塔餐厅视角">
+                {(
+                  [
+                    ['全景', 128, 8, 7, 10, 35, -0.56, 0.305],
+                    ['地基', 0, 8, 7, 0, 21, 0, 1.51],
+                    ['餐厅', 2, 8, 7, 1, 19, -0.12, 1.18],
+                    ['餐台', 3, 8, 7, 2, 7.5, 0.25, 0.59],
+                    ['外梯', 128, 9, -2, 12, 23, 2.7, 0.46],
+                    ['灯室', 17, 13, 3, 16, 11.5, 2.87, 1.1],
+                  ] as const
+                ).map(([name, level, u, v, y, span, angle, pitch]) => (
+                  <button
+                    key={name}
+                    onClick={() => {
+                      setCut(level)
+                      setRoof(true)
+                      requestAnimationFrame(() =>
+                        name === '全景'
+                          ? engine.current?.reset()
+                          : engine.current?.detail(u, v, y, span, angle, pitch),
+                      )
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
             {s.initial && !menu && !selected && mode !== '漫游' && (
-              <div className="scenes glass" aria-label="初始地图视图">
+              <div className={'scenes glass' + (s.beaconSite ? ' siteViews' : '')} aria-label="初始地图视图">
                 {compare ? (
                   <>
                     <b>原貌</b>
@@ -1220,11 +1336,20 @@ function App({ initial }: { initial: Project[] }) {
                     >
                       清场预览
                     </button>
+                    {s.beaconSite && mode === '3D 建造' && (
+                      <button aria-pressed={grading} onClick={() => previewWorks()}>
+                        填挖预览
+                      </button>
+                    )}
                     <button
-                      aria-pressed={stage === '规划'}
+                      aria-pressed={stage === '规划' && !grading}
                       onClick={() => {
                         choose('选择')
                         setStage('规划')
+                        if (s.beaconSite) {
+                          setCut(128)
+                          setRoof(true)
+                        }
                       }}
                     >
                       建设完成
@@ -1242,9 +1367,26 @@ function App({ initial }: { initial: Project[] }) {
                         前后对比
                       </button>
                     )}
+                    {s.beaconSite && (
+                      <button className="siteOpen" onClick={() => seeWorks()}>
+                        <MapIcon size={14} />
+                        填挖图
+                      </button>
+                    )}
                   </>
                 )}
               </div>
+            )}
+            {grading && !menu && (
+              <button className="siteLegend glass" onClick={() => seeWorks()}>
+                {workKinds.map((k) => (
+                  <span key={k}>
+                    <i style={{ background: siteInks[k] }} />
+                    {workLabels[k]}
+                  </span>
+                ))}
+                <b>点格查深度</b>
+              </button>
             )}
             {menu === 'stage' && (
               <div className="pop stageMenu">
@@ -1487,6 +1629,11 @@ function App({ initial }: { initial: Project[] }) {
                 <p>
                   距{s.label}　{delta(selected.x - s.origin.x, selected.z - s.origin.z)}
                 </p>
+                {onSite(s, selected.x, selected.z) && (
+                  <button className="link" onClick={() => seeWorks(selected)}>
+                    查看这格的填挖量
+                  </button>
+                )}
                 {original && (
                   <>
                     <small>
@@ -1808,6 +1955,7 @@ function App({ initial }: { initial: Project[] }) {
                             (source.objects ? ' · ' + source.objects.all.length + ' 个落点' : ' · 无物件表')
                         : '参考地形'}
               </small>
+              {s.beaconSite && <small>斜纹为缺测区 · 原址按视频推算</small>}
             </div>
             <button title="使用帮助" className="help glass" onClick={() => dialog('帮助')}>
               ?
@@ -1851,7 +1999,22 @@ function App({ initial }: { initial: Project[] }) {
           }}
         />
       )}
-      {drawer && drawer !== '规划助手' && (
+      {drawer === '填挖图' && s.beaconSite && (
+        <SitePanel
+          s={s}
+          start={pickedSite}
+          locate={engine.current?.renderer ? previewWorks : undefined}
+          close={() => dialog('')}
+          measure={(key, h) =>
+            edit((a) => {
+              const marks = (a.beaconSite!.soundings ??= {})
+              if (h === undefined) delete marks[key]
+              else marks[key] = h
+            })
+          }
+        />
+      )}
+      {drawer && drawer !== '规划助手' && drawer !== '填挖图' && (
         <div
           className="backdrop"
           onMouseDown={(e) => {
@@ -1900,7 +2063,7 @@ function App({ initial }: { initial: Project[] }) {
                       if (drawer !== '方案' && !n.spaces.world.initial)
                         return note('请选择带初始地表的方案 JSON')
                       const project = { ...n, key: uid() }
-                      if (n.spaces.world.initial) openTerrain(project)
+                      if (n.spaces.world.initial && !n.spaces.world.beaconSite) openTerrain(project)
                       else openProject(project)
                     } catch {
                       note('无法导入，请选择有效的方案备份')
@@ -2202,7 +2365,7 @@ function App({ initial }: { initial: Project[] }) {
                       }}
                     >
                       <div className={'schemeThumb style' + i}>
-                        <Thumb id={[1409, 1977, 1544][i]} />
+                        <Thumb id={[1409, 1977, 1544, 1830, 457][i]} />
                       </div>
                       <div>
                         <h3>
@@ -2216,6 +2379,16 @@ function App({ initial }: { initial: Project[] }) {
                       <ChevronRight size={18} />
                     </button>
                   ))}
+                  <button className="btn primary wide" disabled={loadingSite} onClick={newBeaconSite}>
+                    <MapPin size={16} />{' '}
+                    {loadingSite ? '正在核对初始海床…' : '在暗沉沉海边新建灯塔餐厅原址方案'}
+                  </button>
+                  <button className="btn wide" onClick={() => openProject(createBeacon())}>
+                    打开可编辑的海角灯塔餐厅示例
+                  </button>
+                  <button className="btn wide" onClick={() => openProject(createGiftHouse())}>
+                    打开可编辑的圣诞礼盒屋示例
+                  </button>
                   <button className="btn wide" onClick={() => openProject(create(0, true))}>
                     打开可编辑的河畔小屋示例
                   </button>
@@ -2346,5 +2519,20 @@ const root = createRoot(document.getElementById('root')!)
 if (location.pathname.startsWith('/s/')) root.render(<Mobile />)
 else
   load()
-    .catch(() => [])
-    .then((a) => root.render(<App initial={a} />))
+    .catch((): Project[] => [])
+    .then(async (a) => {
+      if (requestSite && !a.some((p) => p.key === siteKey)) {
+        try {
+          a.push({ ...(await loadBeaconSite()), key: siteKey })
+        } catch (e) {
+          root.render(
+            <div className="hint">
+              无法打开灯塔原址。{e instanceof Error ? e.message : '请核对本机初始地图。'}{' '}
+              <a href="/">返回规划器</a>
+            </div>,
+          )
+          return
+        }
+      }
+      root.render(<App initial={a} />)
+    })
